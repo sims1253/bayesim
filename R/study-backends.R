@@ -12,12 +12,17 @@
 #'
 #' With `mirai_backend()`, the study keeps at most two jobs per worker
 #' submitted at a time, and submits the next job as soon as one finishes.
-#' There is no barrier between batches. `mirai_backend(n)` starts its daemons
-#' with a dispatcher, which gives each job to a free daemon, so a slow fit
-#' holds up one worker only. Daemons that you start yourself without a
-#' dispatcher take jobs in turn, so a job can wait behind a slow fit on its
-#' daemon while other daemons are free. Each worker writes its record to the
+#' There is no barrier between batches. Each worker writes its record to the
 #' store when its job finishes.
+#'
+#' `mirai_backend(n)` starts its daemons with a dispatcher. mirai documents
+#' that a dispatcher queues tasks and sends each to a daemon as the daemon
+#' becomes available, and that without a dispatcher tasks go to the daemons
+#' round-robin and can queue at one daemon while others are idle (see the
+#' section "Dispatcher" of [mirai::daemons()]). With daemons that you start
+#' yourself without a dispatcher, a job can therefore wait behind a slow fit.
+#' mirai cancels a task only with a dispatcher ([mirai::stop_mirai()]), so
+#' without one `close()` cannot stop jobs that were submitted.
 #'
 #' @section Backend contract:
 #' A backend is a list of class `bayesim_backend` with a `name` and a
