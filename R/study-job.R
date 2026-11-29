@@ -553,6 +553,21 @@
 # are those of these attempts, computed again when they are gone.
 .job_compare <- function(job, spec, cache) {
   st <- .job_store(spec)
+  files <- vapply(job$keys, function(key) {
+    .store_file(st, "comparisons", key)
+  }, character(1))
+  # Only the comparisons that the store lacks run, and only what they need
+  # is loaded or computed.
+  todo <- names(job$keys)[!vapply(files, .store_has, logical(1))]
+  wanted <- unique(unlist(lapply(spec$cap$comparisons[todo], `[[`, "needs")))
+  if (length(todo)) {
+    .job_compare_run(job, spec, cache, st, todo, files[todo], wanted)
+  }
+  .job_compare_clean(job, spec, st)
+  list(status = "success")
+}
+
+.job_compare_run <- function(job, spec, cache, st, todo, files, wanted) {
   records <- lapply(job$records, function(r) {
     .read_payload(.store_file(st, "fits", r))
   })
@@ -577,7 +592,7 @@
     lapply(records, function(r) r$measurements %||% list())
   )
   context <- .job_context(job, spec, cache)
-  needs <- setdiff(spec$comparison_needs, "data")
+  needs <- setdiff(wanted, "data")
   bundles <- list()
   for (i in which(status == "success")) {
     midx <- job$midx[[i]]
@@ -597,17 +612,13 @@
       )$artifacts
       a[missing] <- fresh[missing]
     }
-    if ("data" %in% spec$comparison_needs) {
+    if ("data" %in% wanted) {
       a["data"] <- list(.job_data(job, context, spec, cache))
     }
     bundles[[spec$method_ids[[midx]]]] <- a
   }
   cache$stage <- "compare"
-  for (name in names(job$keys)) {
-    file <- .store_file(st, "comparisons", job$keys[[name]])
-    if (.store_has(file)) {
-      next
-    }
+  for (name in todo) {
     value <- .sg_compare(
       spec$cap$comparisons[name],
       results,
@@ -615,19 +626,31 @@
       bundles = bundles,
       stream = c("compare", job$dataset_id)
     )
-    .write_payload(list(value = value[[name]]), file)
+    .write_payload(list(value = value[[name]]), files[[name]])
   }
-  # A retained artifact that was transient is now kept, so every transient
-  # file of these attempts can go.
-  transient <- needs
-  if (length(transient)) {
-    .store_delete(unlist(lapply(which(status == "success"), function(i) {
-      vapply(transient, function(name) {
-        .artifact_file(st, "transient", job$fit_keys[[i]], ids[[i]], name)
-      }, character(1))
-    })))
+  invisible()
+}
+
+# Every comparison of the dataset is stored now, so the transient artifacts
+# of its attempts can go. A transient file of a retained artifact stays
+# until the store holds the retained copy: retention costs space, never a
+# result.
+.job_compare_clean <- function(job, spec, st) {
+  names <- setdiff(spec$comparison_needs, "data")
+  if (!length(names)) {
+    return(invisible())
   }
-  list(status = "success")
+  doomed <- unlist(lapply(seq_along(job$fit_keys), function(i) {
+    lapply(names, function(name) {
+      key <- job$fit_keys[[i]]
+      attempt <- job$attempts[[i]]
+      kept <- name %in% spec$retention &&
+        !.store_has(.artifact_file(st, "artifacts", key, attempt, name))
+      if (!kept) .artifact_file(st, "transient", key, attempt, name)
+    })
+  }))
+  .store_delete(doomed)
+  invisible()
 }
 
 # Result tables ---------------------------------------------------------------------

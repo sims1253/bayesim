@@ -755,3 +755,24 @@ test_that("a comparison does not see what another comparison did to an artifact"
     expect_equal(cmp$value[cmp$comparison == "second"], 1)
   }
 })
+
+# S28 --------------------------------------------------------------------------------
+
+test_that("a comparison job computes only what its missing comparisons need", {
+  path <- withr::local_tempfile()
+  calls <- withr::local_tempfile()
+  s <- with_comparison(noted_study(calls), "spread", function(results, artifacts, context) {
+    data.frame(value = stats::sd(artifacts$m$fit$draws))
+  }, needs = "fit")
+  run_study(s, 1, path = path)
+  expect_equal(noted(calls, "fit"), 1)
+  # A new comparison reads only the dataset. The stored comparison needs the
+  # fit, which the store did not keep; the run must not fit again for it.
+  s <- with_comparison(s, "size", function(results, artifacts, context) {
+    data.frame(value = length(artifacts$m$data))
+  }, needs = "data")
+  run <- run_study(s, 1, path = path)
+  cmp <- run$comparisons
+  expect_equal(cmp$value[cmp$comparison == "size"], 3)
+  expect_equal(noted(calls, "fit"), 1)
+})
