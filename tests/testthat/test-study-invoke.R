@@ -1,12 +1,30 @@
-# What a callback receives from .invoke(). An input that holds a reference
-# object reaches the callback as a copy, so the callback cannot change what
-# another callback sees. Any other input has value semantics and reaches the
-# callback as it is, without the cost of a copy.
+# What a callback receives from .invoke(). Every input reaches the callback
+# as a copy, so nothing a callback does to it, by R code or by compiled code
+# such as data.table's, reaches the caller or another callback. An input
+# without a reference object is duplicated in memory; the inputs that hold
+# one are copied together, in one serialize() round trip, so that aliases
+# among them stay aliases.
 
-# Whether .invoke() gives the callback the very object that it was passed.
-passed_as_is <- function(x) {
-  seen <- bayesim:::.invoke("test", function(v) rlang::obj_address(v), v = x)
-  identical(seen, rlang::obj_address(x))
+# The copy path that .invoke() takes for `x`: "graph" or "plain".
+copy_path <- function(x) {
+  seen <- character()
+  graph <- bayesim:::.copy_graph
+  plain <- bayesim:::.copy_plain
+  local_mocked_bindings(
+    .copy_graph = function(x) {
+      seen <<- c(seen, "graph")
+      graph(x)
+    },
+    .copy_plain = function(x) {
+      seen <<- c(seen, "plain")
+      plain(x)
+    },
+    .package = "bayesim"
+  )
+  out <- bayesim:::.invoke("test", function(v) rlang::obj_address(v), v = x)
+  # A copy is a new object.
+  expect_false(identical(out, rlang::obj_address(x)))
+  seen
 }
 
 payload <- function() {
@@ -43,28 +61,28 @@ references <- function() {
   out
 }
 
-test_that("a callback gets plain data as it is", {
+test_that("plain data is duplicated in memory", {
   draws <- array(rnorm(4000), c(1000, 4, 1))
-  expect_true(passed_as_is(draws))
-  expect_true(passed_as_is(list(draws, draws * 2)))
-  expect_true(passed_as_is(data.frame(a = 1:10, b = letters[1:10])))
-  expect_true(passed_as_is(structure(1:3, names = c("a", "b", "c"), unit = "s")))
-  expect_true(passed_as_is(quote(f(x, y = 2))))
+  expect_identical(copy_path(draws), "plain")
+  expect_identical(copy_path(list(draws, draws * 2)), "plain")
+  expect_identical(copy_path(data.frame(a = 1:10, b = letters[1:10])), "plain")
+  expect_identical(copy_path(structure(1:3, names = c("a", "b", "c"), unit = "s")), "plain")
+  expect_identical(copy_path(quote(f(x, y = 2))), "plain")
 })
 
-test_that("a callback gets a copy of every value that holds a reference", {
+test_that("every value that holds a reference is copied as a graph", {
   for (name in names(refs <- references())) {
     v <- refs[[name]]
-    expect_false(passed_as_is(v), label = name)
+    expect_identical(copy_path(v), "graph", label = name)
     for (where in names(n <- nested(v))) {
-      expect_false(passed_as_is(n[[where]]), label = paste(name, "in a", where))
+      expect_identical(copy_path(n[[where]]), "graph", label = paste(name, "in a", where))
     }
   }
 })
 
-test_that("a data.table is copied, because its self-reference is an external pointer", {
+test_that("a data.table is copied as a graph, because its self-reference is an external pointer", {
   skip_if_not_installed("data.table")
-  expect_false(passed_as_is(data.table::data.table(x = 1:3)))
+  expect_identical(copy_path(data.table::data.table(x = 1:3)), "graph")
 })
 
 test_that("an environment that holds itself is copied, and the test ends", {
@@ -93,4 +111,97 @@ test_that("a callback cannot change a closure-backed artifact for the next callb
   m <- run_study(s, 1, backend = sequential_backend())$measurements
   expect_equal(m$value[m$measurement == "first"], 1)
   expect_equal(m$value[m$measurement == "second"], 1)
+})
+
+# S24, S27, S36 ----------------------------------------------------------------------
+
+test_that("data.table writes in place do not reach the caller", {
+  skip_if_not_installed("data.table")
+  df <- data.frame(x = 1:3, y = c(1, 2, 3))
+  before <- rlang::duplicate(df, shallow = FALSE)
+  bayesim:::.invoke("t", function(data) {
+    data.table::set(data, 1L, "x", 99L)
+    data.table::setattr(data, "tag", "changed")
+    data.table::setnames(data, "y", "Y")
+    data.table::setDT(data)
+    NULL
+  }, data = df)
+  expect_identical(df, before)
+})
+
+test_that("generate cannot change the prepared value that the fit sees", {
+  skip_if_not_installed("data.table")
+  s <- study(
+    "prepared-set",
+    data.frame(condition_id = "a"),
+    function(condition, context) {
+      data.table::set(context$prepared, 1L, "x", 99L)
+      1
+    },
+    prepare = function(condition, context) data.frame(x = 1L)
+  )
+  s <- with_methods(s, m = study_method(function(data, context) {
+    list(x = context$prepared$x[[1L]])
+  }))
+  s <- with_measure(s, "x", function(artifacts, context) {
+    data.frame(value = artifacts$fit$x)
+  }, needs = "fit")
+  expect_equal(run_study(s, 1)$measurements$value, 1)
+})
+
+test_that("a measurement cannot change the fit that the next measurement sees", {
+  skip_if_not_installed("data.table")
+  s <- study("fit-set", data.frame(condition_id = "a"), function(condition, context) 1)
+  s <- with_methods(s, m = study_method(function(data, context) {
+    list(draws = data.frame(x = 1L))
+  }))
+  s <- with_measure(s, "first", function(artifacts, context) {
+    data.table::setDT(artifacts$fit$draws)
+    data.table::set(artifacts$fit$draws, 1L, "x", 99L)
+    data.frame(value = artifacts$fit$draws$x[[1L]])
+  }, needs = "fit")
+  s <- with_measure(s, "second", function(artifacts, context) {
+    data.frame(value = artifacts$fit$draws$x[[1L]],
+               table = inherits(artifacts$fit$draws, "data.table"))
+  }, needs = "fit")
+  for (kept in list(character(), "fit")) {
+    m <- run_study(with_retention(s, kept), 1)$measurements
+    expect_equal(m$value[m$measurement == "first"], 99)
+    expect_equal(m$value[m$measurement == "second"], 1)
+    expect_false(m$table[m$measurement == "second"])
+  }
+})
+
+test_that("a comparison cannot change the fit that the next comparison sees", {
+  skip_if_not_installed("data.table")
+  s <- study("cmp-set", data.frame(condition_id = "a"), function(condition, context) 1)
+  s <- with_methods(s, m = study_method(function(data, context) {
+    list(draws = data.frame(x = 1L))
+  }))
+  s <- with_comparison(s, "first", function(results, artifacts, context) {
+    data.table::set(artifacts$m$fit$draws, 1L, "x", 99L)
+    data.frame(value = artifacts$m$fit$draws$x[[1L]])
+  }, needs = "fit")
+  s <- with_comparison(s, "second", function(results, artifacts, context) {
+    data.frame(value = artifacts$m$fit$draws$x[[1L]])
+  }, needs = "fit")
+  for (kept in list(character(), "fit")) {
+    cmp <- run_study(with_retention(s, kept), 1)$comparisons
+    expect_equal(cmp$value[cmp$comparison == "first"], 99)
+    expect_equal(cmp$value[cmp$comparison == "second"], 1)
+  }
+})
+
+test_that("an environment shared by two arguments is shared in the callback, and is a copy", {
+  e <- payload()
+  out <- bayesim:::.invoke("t", function(condition, context) {
+    context$condition$e$x <- 2
+    list(
+      same = identical(condition$e, context$condition$e),
+      seen = condition$e$x
+    )
+  }, condition = list(e = e), context = list(condition = list(e = e)))
+  expect_true(out$same)
+  expect_equal(out$seen, 2)
+  expect_equal(e$x, 1)
 })

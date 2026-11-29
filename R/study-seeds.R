@@ -66,23 +66,41 @@
 
 # Call a user function on its own stream. `context$seed` receives the first
 # word of the stream, for functions that pass a seed to other software.
-# An input that holds a reference object reaches the callback as a copy, so
-# what one callback does to an environment, a data.table or another
-# reference object cannot reach another callback (invariant 5). Any other
-# input has value semantics and reaches the callback as it is.
+# Every input reaches the callback as a copy, so nothing the callback does
+# to it, by R code or by compiled code that writes in place (data.table's
+# set(), setDT() and setattr(), for example), reaches the caller or another
+# callback (invariant 5). The callback's return value becomes the input of
+# later callbacks only through another call of .invoke().
 .invoke <- function(stream, fn, ...) {
   seed <- .stream_seed(stream)
-  args <- list(...)
-  for (i in seq_along(args)) {
-    if (.holds_reference(args[[i]])) {
-      args[i] <- list(unserialize(serialize(args[[i]], NULL)))
-    }
-  }
+  args <- .isolate(list(...))
   if ("context" %in% names(args)) {
     args$context$seed <- seed[[1L]]
   }
   .with_stream(seed, do.call(fn, args, quote = TRUE))
 }
+
+# Copies of the arguments of one call. An argument without a reference
+# object is duplicated in memory, which is fast and keeps compact row names.
+# The arguments that hold a reference object are copied together, as one
+# graph, so that an environment that two of them share is shared by their
+# copies too.
+.isolate <- function(args) {
+  refs <- vapply(args, .holds_reference, logical(1))
+  if (any(refs)) {
+    args[refs] <- .copy_graph(args[refs])
+  }
+  for (i in which(!refs)) {
+    if (!is.null(args[[i]])) {
+      args[[i]] <- .copy_plain(args[[i]])
+    }
+  }
+  args
+}
+
+.copy_graph <- function(x) unserialize(serialize(x, NULL))
+
+.copy_plain <- function(x) rlang::duplicate(x, shallow = FALSE)
 
 # Types whose values hold no reference object in themselves. Their
 # attributes are checked separately.
