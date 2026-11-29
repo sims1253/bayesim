@@ -34,45 +34,33 @@ jobs:
       - name: Core-tier coverage
         timeout-minutes: 15
         run: |
-          # A daemon subprocess occasionally dies mid-way through writing its
-          # covr trace file (observed: two byte-identical files truncated at
-          # exactly 224 KiB), and covr's merge_coverage() then fails the whole
-          # job with "Error in readRDS(f) : error reading from connection"
-          # even though every test passed. Skip unreadable trace files instead
-          # of failing on them; the surviving traces (main process + the other
-          # daemons) still yield valid coverage. See the tracking issue
-          # referenced in the PR discussion for the full forensics.
-          covr_ns <- asNamespace("covr")
-          tolerant_merge <- function(x) {
-            coverage_objs <- Filter(
-              Negate(is.null),
-              lapply(x, function(f) {
-                tryCatch(
-                  as.list(suppressWarnings(readRDS(f))),
-                  error = function(e) {
-                    warning(sprintf("skipping unreadable covr trace file %s", f))
-                    NULL
-                  }
-                )
-              })
-            )
-            covr:::merge_coverage(coverage_objs)
-          }
-          unlockBinding("merge_coverage.character", covr_ns)
-          assign("merge_coverage.character", tolerant_merge, envir = covr_ns)
-          lockBinding("merge_coverage.character", covr_ns)
-          # S3 dispatch reads the cached method from the methods table, so the
-          # table entry must be replaced alongside the namespace binding.
-          assign(
-            "merge_coverage.character",
-            tolerant_merge,
-            envir = get(".__S3MethodsTable__.", envir = covr_ns)
-          )
-
-          cov <- covr::package_coverage(
-            quiet = FALSE,
-            clean = FALSE,
-            install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package")
+          # A daemon subprocess occasionally died while writing its covr trace
+          # file, and the truncated file failed the whole job although every
+          # test passed. covr >= 4.0.0 writes trace files atomically (a
+          # temporary name, then a rename), so a process that dies mid-write
+          # leaves only a temporary file, which covr ignores. A trace file covr
+          # still cannot read is signaled as a `covr_error` with covr's own
+          # `covr_continue` restart. Take that restart for unreadable trace
+          # files only, so failing tests still fail the job: a failed test is
+          # signaled the same way, but its message starts with "Code run to
+          # compute coverage failed." and only quotes the test output after
+          # that, so match the sentence at the start of the message, with
+          # ANSI codes stripped. If covr rewords the message, or offers no
+          # restart, nothing is skipped and the job fails as before.
+          cov <- withCallingHandlers(
+            covr::package_coverage(
+              quiet = FALSE,
+              clean = FALSE,
+              install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package")
+            ),
+            covr_error = function(e) {
+              msg <- cli::ansi_strip(conditionMessage(e))
+              restart <- findRestart("covr_continue")
+              if (startsWith(msg, "Can't read coverage trace file") && !is.null(restart)) {
+                warning(msg, call. = FALSE, immediate. = TRUE)
+                invokeRestart(restart)
+              }
+            }
           )
           print(cov)
           covr::to_cobertura(cov)

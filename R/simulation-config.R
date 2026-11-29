@@ -751,6 +751,35 @@ capture_function_signature <- function(fn) {
   )
 }
 
+#' Stored state of an S7 object
+#'
+#' Every attribute of the object, in stored order, except `class` and S7's
+#' own bookkeeping: `S7_class` before S7 1.0.0, and from 1.0.0 everything
+#' under S7's `_S7_` prefix (`_S7_class`, `_S7_version`). The prefix rather
+#' than a list of names keeps attributes that a later S7 adds under it out of
+#' component specs too. Attributes are kept rather than declared property
+#' names because a property with a custom getter and setter may store its
+#' value under another attribute name. Keeps component specs, and with them
+#' the fingerprint and the run manifest, the same across S7 versions.
+#'
+#' A property set to `NULL` after construction is dropped too. S7 0.2.2
+#' removed its attribute; S7 1.0.0 stores the marker symbol `\001NULL\001`
+#' instead (`pseudo_null()` in S7's `src/prop.c`, which S7 does not export).
+#' Only that exact symbol is dropped, not symbols in general.
+#'
+#' @param x An S7 object.
+#'
+#' @return A named list of attribute values.
+#'
+#' @noRd
+s7_object_state <- function(x) {
+  attrs <- attributes(x)
+  nms <- names(attrs)
+  attrs <- attrs[!(nms %in% c("class", "S7_class") | startsWith(nms, "_S7_"))]
+  s7_null <- as.name("\001NULL\001")
+  Filter(function(value) !identical(value, s7_null), attrs)
+}
+
 #' Capture Fitter Specification
 #'
 #' Creates a hashable representation of a fitter's configuration.
@@ -766,8 +795,7 @@ capture_fitter_spec <- function(fitter) {
   }
 
   if (S7::S7_inherits(fitter)) {
-    attrs <- attributes(fitter)
-    props <- attrs[setdiff(names(attrs), c("class", "S7_class"))]
+    props <- s7_object_state(fitter)
 
     return(list(
       class = class(fitter)[1],
@@ -796,8 +824,7 @@ capture_metrics_spec <- function(metrics) {
 
   specs <- lapply(metrics, function(m) {
     if (S7::S7_inherits(m)) {
-      attrs <- attributes(m)
-      props <- attrs[setdiff(names(attrs), c("class", "S7_class"))]
+      props <- s7_object_state(m)
 
       list(
         class = class(m)[1],
