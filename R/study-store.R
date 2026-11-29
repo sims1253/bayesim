@@ -32,6 +32,11 @@
 # * A record is published after everything it promises: its retained
 #   artifacts and, when the data are retained, its dataset.
 #
+# Known limits:
+#
+# * A remeasurement that loses two races in a row can leave one transient
+#   file of its attempt that nothing reads; compaction will sweep it.
+#
 # Layout under the store directory:
 #
 #   bayesim-store                          marker, written once
