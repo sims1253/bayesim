@@ -159,13 +159,22 @@ test_that("a process releases only a claim that it owns", {
 # another job that its process has queued. close() lets running jobs run on,
 # as mirai daemons without a dispatcher do. `left` keeps those processes, so
 # that the test can wait for them and garbage collection does not kill them.
-process_backend <- function(left) {
+# With `trace`, each process saves the store operations of its job, in the
+# order it made them, to a file in `trace`.
+process_backend <- function(left, trace = NULL) {
   structure(list(name = "process", open = function(worker) {
     procs <- list()
     list(
       capacity = 2L,
       submit = function(id, job) {
-        procs[[id]] <<- callr::r_bg(function(worker, job) worker(job), list(worker, job))
+        procs[[id]] <<- callr::r_bg(function(worker, job, trace, id) {
+          if (is.null(trace)) {
+            return(worker(job))
+          }
+          out <- bayesim:::.with_store_trace(worker(job))
+          saveRDS(out$ops, file.path(trace, id))
+          out$value
+        }, list(worker, job, trace, id))
       },
       poll = function() {
         repeat {
@@ -192,6 +201,7 @@ test_that("a worker holds its claim until it has published, also after the run s
   skip_if_not_installed("callr")
   path <- withr::local_tempfile()
   gate <- withr::local_tempdir()
+  trace <- withr::local_tempdir()
   left <- new.env()
   withr::defer(for (p in as.list(left)) p$kill())
   # A gate that does not open in time fails the test with its name, both in a
@@ -223,29 +233,45 @@ test_that("a worker holds its claim until it has published, also after the run s
     }
     data.frame(value = artifacts$fit$v)
   }, needs = "fit")
-  expect_error(run_study(s, 2, path = path, backend = process_backend(left)), "bad measure")
-  claims_dir <- file.path(path, "claims")
-  claims <- function() list.files(claims_dir, pattern = "^[^.]")
+  backend <- process_backend(left, trace)
+  expect_error(run_study(s, 2, path = path, backend = backend), "bad measure")
   records <- function() list.files(file.path(path, "fits"), recursive = TRUE, full.names = TRUE)
-  # The run has stopped. The fit of replicate 1 still runs: it holds its
-  # claim and has published nothing.
-  expect_length(claims(), 1L)
+  # The run has stopped. The fit of replicate 1 still runs in the one
+  # process that is left: it holds the claim on its job, under a token that
+  # names that process, and has published nothing.
+  expect_length(as.list(left), 1L)
+  worker <- as.list(left)[[1L]]
+  key <- bayesim:::.sg_setup(s, 2, 1L)$fits$fit_key[[1L]]
+  token_file <- function() list.files(file.path(path, "claims", key), full.names = TRUE)
+  token <- basename(token_file())
+  expect_length(token, 1L)
+  expect_identical(strsplit(token, "_", fixed = TRUE)[[1L]][[2L]], as.character(worker$get_pid()))
+  expect_true(worker$is_alive())
   expect_length(records(), 0L)
   file.create(file.path(gate, "go"))
-  if (!wait_until(function() !length(claims()), "release")) {
+  if (!wait_until(function() !length(token_file()), "release")) {
     fail("the worker did not release its claim within 120 s of 'go'")
   }
+  worker$wait(120000)
   expect_length(list.files(gate, pattern = "^timeout-"), 0L)
   record <- records()
   expect_length(record, 1L)
   if (length(record) == 1L) {
     expect_true(bayesim:::.is_success_record(basename(sub("[.]rds$", "", record))))
-    # Linking the record to its name changes its status time. Removing the
-    # claim directory is the last change to claims/. The record came first.
-    expect_lte(
-      as.numeric(file.info(record)$ctime),
-      as.numeric(file.info(claims_dir)$mtime)
-    )
+    # The worker wrote its record before it released its claim, in the order
+    # of its own operations, not by file times that may be equal.
+    wrote_record <- function(ops) {
+      which(ops$op == "write" & normalizePath(ops$path, mustWork = FALSE) == normalizePath(record))
+    }
+    traces <- lapply(list.files(trace, full.names = TRUE), readRDS)
+    mine <- Filter(function(ops) length(wrote_record(ops)) > 0L, traces)
+    expect_length(mine, 1L)
+    ops <- mine[[1L]]
+    wrote <- wrote_record(ops)
+    released <- which(ops$op == "release")
+    expect_length(wrote, 1L)
+    expect_length(released, 1L)
+    expect_lt(wrote[[1L]], released[[1L]])
   }
 })
 
