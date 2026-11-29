@@ -176,6 +176,12 @@ Post-review hardening of the 2.0.0 engine, metrics, and analysis layer.
 * The fixed-truth bias MCSE uniformly uses `sd(est - truth) / sqrt(n)`,
   matching the varying-truth `mean_error` measures (Morris, White &
   Crowther 2019, Table 2).
+* In the experimental study grammar (`inst/experimental/study-grammar.R`),
+  a condition field or method setting named `id` no longer overwrites the
+  canonical `condition_id` or `method_id` in result metadata; the colliding
+  field is left out (#110). Two methods that shared `settings$id` were
+  grouped under one `method_id`, and comparing their artifacts failed with a
+  spurious discarded-artifact error.
 
 ## SBC documentation
 
