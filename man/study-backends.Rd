@@ -54,8 +54,9 @@ value of \code{worker(job)}, or an error object when the job could not run.
 \item \code{close()}: stop unfinished jobs and free resources. \code{\link[=run_study]{run_study()}} calls
 it once, also after an error or an interrupt. Stopping is best effort:
 a job that is already running can finish after \code{close()} returns. The
-store stays correct, because a job holds its claim until it has
-published.
+store stays correct, because every file is written once: a job that
+finishes late publishes a complete result or loses to the one that is
+already there.
 }
 
 A backend must send \code{worker} to each process once, not with each job: it

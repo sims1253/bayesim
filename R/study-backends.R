@@ -38,8 +38,9 @@
 #' * `close()`: stop unfinished jobs and free resources. [run_study()] calls
 #'   it once, also after an error or an interrupt. Stopping is best effort:
 #'   a job that is already running can finish after `close()` returns. The
-#'   store stays correct, because a job holds its claim until it has
-#'   published.
+#'   store stays correct, because every file is written once: a job that
+#'   finishes late publishes a complete result or loses to the one that is
+#'   already there.
 #'
 #' A backend must send `worker` to each process once, not with each job: it
 #' contains all the study's functions.
