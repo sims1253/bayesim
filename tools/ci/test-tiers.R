@@ -51,6 +51,7 @@ bayesim_test_tier_core_only <- c(
   "study-grammar",
   "study-invoke",
   "study-keys",
+  "study-properties",
   "study-store",
   "transport-purrr-mirai"
 )
