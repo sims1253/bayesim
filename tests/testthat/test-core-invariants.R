@@ -91,3 +91,28 @@ test_that("checkpoint recovery falls back after checksum corruption", {
   expect_equal(recovered$checkpoint_id, 1L)
   expect_equal(recovered$results_df$value, 1)
 })
+
+test_that("component specs hold only the declared S7 properties", {
+  fitter <- LinearRegressionFitter(n_draws = 10L)
+  metric <- coverage_metric()
+  fitter_spec <- bayesim:::capture_fitter_spec(fitter)
+  metric_spec <- bayesim:::capture_metrics_spec(list(metric))[[1]]
+
+  # S7's own bookkeeping attributes differ between S7 versions and must not
+  # reach the fingerprint or the run manifest.
+  expect_identical(names(fitter_spec$properties), names(S7::props(fitter)))
+  expect_identical(names(metric_spec$properties), names(S7::props(metric)))
+  expect_no_error(jsonlite::toJSON(
+    list(fitter_spec = fitter_spec, metrics_spec = list(metric_spec)),
+    auto_unbox = TRUE
+  ))
+
+  # A NULL property has no stored value and stays out, as before S7 1.0.0.
+  inline <- CmdStanFitter(
+    stan_code = "parameters { real theta; } model { theta ~ normal(0, 1); }",
+    stan_data = function(data_bundle, fit_spec) list()
+  )
+  expect_false(
+    "stan_file" %in% names(bayesim:::capture_fitter_spec(inline)$properties)
+  )
+})

@@ -719,6 +719,25 @@ capture_function_signature <- function(fn) {
   )
 }
 
+#' Stored properties of an S7 object
+#'
+#' The object's declared properties that hold a value, in stored order, read
+#' through `S7::prop_names()`. S7's own bookkeeping attributes (`S7_class`
+#' before S7 1.0.0, `_S7_class` and `_S7_version` from 1.0.0) are not
+#' properties, so component specs, and with them the fingerprint and the run
+#' manifest, are the same across S7 versions. A `NULL` property has no stored
+#' value and stays out, as it always has.
+#'
+#' @param x An S7 object.
+#'
+#' @return A named list of property values.
+#'
+#' @noRd
+s7_stored_props <- function(x) {
+  attrs <- attributes(x)
+  attrs[intersect(names(attrs), S7::prop_names(x))]
+}
+
 #' Capture Fitter Specification
 #'
 #' Creates a hashable representation of a fitter's configuration.
@@ -734,8 +753,7 @@ capture_fitter_spec <- function(fitter) {
   }
 
   if (S7::S7_inherits(fitter)) {
-    attrs <- attributes(fitter)
-    props <- attrs[setdiff(names(attrs), c("class", "S7_class"))]
+    props <- s7_stored_props(fitter)
 
     return(list(
       class = class(fitter)[1],
@@ -764,8 +782,7 @@ capture_metrics_spec <- function(metrics) {
 
   specs <- lapply(metrics, function(m) {
     if (S7::S7_inherits(m)) {
-      attrs <- attributes(m)
-      props <- attrs[setdiff(names(attrs), c("class", "S7_class"))]
+      props <- s7_stored_props(m)
 
       list(
         class = class(m)[1],
