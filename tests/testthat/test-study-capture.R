@@ -74,6 +74,33 @@ test_that("planning refuses a promise that is not forced and names it and the ca
   expect_s3_class(plan_study(one_method(make_forced(1)), 1), "bayesim_study_plan")
 })
 
+test_that("planning takes a promise of a quoted value, as do.call() and callr pass it", {
+  make <- function(k) function(data, context) list(k = k)
+  # do.call(quote = TRUE) passes each argument as `base::quote(<value>)`.
+  fit <- do.call(make, list("p"), quote = TRUE)
+  expect_s3_class(plan_study(one_method(fit), 1), "bayesim_study_plan")
+  expect_identical(transport(fit)(NULL, NULL)$k, "p")
+  # A quoted call is a value too: forcing it reads nothing.
+  fit <- do.call(make, list(quote(a + b)), quote = TRUE)
+  expect_identical(transport(fit)(NULL, NULL)$k, quote(a + b))
+  fit <- make(quote(a))
+  expect_identical(transport(fit)(NULL, NULL)$k, quote(a))
+})
+
+test_that("planning still refuses a promise of a call that is not quote()", {
+  make <- function(k) function(data, context) list(k = k)
+  k <- 1
+  expect_error(
+    plan_study(one_method(make(k + 1)), 1),
+    "Method \"m\" \\(fit\\) captures .k.*not forced"
+  )
+  # do.call() without quote = TRUE passes the call itself.
+  expect_error(
+    plan_study(one_method(do.call(make, list(quote(k + 1)))), 1),
+    "Method \"m\" \\(fit\\) captures .k.*not forced"
+  )
+})
+
 # S21 --------------------------------------------------------------------------------
 
 test_that("a formula whose environment holds the formula ends the walk", {
