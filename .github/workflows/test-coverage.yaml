@@ -41,8 +41,12 @@ jobs:
           # leaves only a temporary file, which covr ignores. A trace file covr
           # still cannot read is signaled as a `covr_error` with covr's own
           # `covr_continue` restart. Take that restart for unreadable trace
-          # files only, so failing tests still fail the job. If covr rewords
-          # the message, nothing is skipped and the job fails as before.
+          # files only, so failing tests still fail the job: a failed test is
+          # signaled the same way, but its message starts with "Code run to
+          # compute coverage failed." and only quotes the test output after
+          # that, so match the sentence at the start of the message, with
+          # ANSI codes stripped. If covr rewords the message, or offers no
+          # restart, nothing is skipped and the job fails as before.
           cov <- withCallingHandlers(
             covr::package_coverage(
               quiet = FALSE,
@@ -50,9 +54,11 @@ jobs:
               install_path = file.path(normalizePath(Sys.getenv("RUNNER_TEMP"), winslash = "/"), "package")
             ),
             covr_error = function(e) {
-              if (grepl("Can't read coverage trace file", conditionMessage(e), fixed = TRUE)) {
-                warning(conditionMessage(e), call. = FALSE, immediate. = TRUE)
-                invokeRestart("covr_continue")
+              msg <- cli::ansi_strip(conditionMessage(e))
+              restart <- findRestart("covr_continue")
+              if (startsWith(msg, "Can't read coverage trace file") && !is.null(restart)) {
+                warning(msg, call. = FALSE, immediate. = TRUE)
+                invokeRestart(restart)
               }
             }
           )
