@@ -73,7 +73,7 @@
 <li>Resume no longer double-loads the full run history (prior results were loaded once to resume and again during the run).</li>
 <li>Runs with <code>result_path = NULL</code> no longer copy completed outcomes into an unused in-memory checkpoint store.</li>
 <li>Adaptive stopping now warns when its evaluation step fails instead of passing silently.</li>
-<li>Runs that write results no longer fail under S7 1.0.0 with “No method asJSON S3 class: S7_class_ref”. The specs of fitters and metrics, and with them config fingerprints and run manifests, are the same under S7 1.0.0 as under S7 0.2.2, so runs written before upgrading S7 still resume. The exception is a data generator that captures an S7 object, such as one from <code><a href="../reference/forward_sim_generator.html">forward_sim_generator()</a></code>: its fingerprint still changes with the S7 version.</li>
+<li>Runs that write results no longer fail under S7 1.0.0 with “No method asJSON S3 class: S7_class_ref”: S7’s own bookkeeping attributes and its marker for a property set to <code>NULL</code> no longer enter the specs of fitters and metrics. For fitters and metrics that were only constructed, not modified afterwards, specs, config fingerprints and run manifests are the same under S7 1.0.0 as under S7 0.2.2, so runs using them still resume after upgrading S7. A data generator that captures an S7 object, such as one from <code><a href="../reference/forward_sim_generator.html">forward_sim_generator()</a></code>, still gets a fingerprint that changes with the S7 version.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="metrics-development-version">Metrics<a class="anchor" aria-label="anchor" href="#metrics-development-version"></a></h3>
