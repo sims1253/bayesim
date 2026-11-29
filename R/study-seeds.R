@@ -66,9 +66,12 @@
 
 # Call a user function on its own stream. `context$seed` receives the first
 # word of the stream, for functions that pass a seed to other software.
+# Every callback gets fresh copies of its inputs, so what one callback does
+# to an environment, a data.table or another reference object that it was
+# given cannot reach another callback (invariant 5).
 .invoke <- function(stream, fn, ...) {
   seed <- .stream_seed(stream)
-  args <- list(...)
+  args <- unserialize(serialize(list(...), NULL))
   if ("context" %in% names(args)) {
     args$context$seed <- seed[[1L]]
   }

@@ -712,3 +712,46 @@ test_that("comparisons of saved measurements are stored under the records they r
   expect_equal(noted(calls, "count"), 2)
   expect_equal(third$comparisons$value, 3)
 })
+
+# S24, S27 ---------------------------------------------------------------------------
+
+# A fit whose artifact holds an environment. Callback `first` changes the
+# environment; callback `second` reads it.
+env_fit_study <- function() {
+  s <- study("inputs", data.frame(condition_id = "a"), function(condition, context) 1)
+  with_methods(s, m = study_method(function(data, context) {
+    e <- new.env()
+    e$x <- 1
+    list(e = e)
+  }))
+}
+
+test_that("a measurement does not see what another measurement did to an artifact", {
+  s <- with_measure(env_fit_study(), "first", function(artifacts, context) {
+    artifacts$fit$e$x <- 99
+    data.frame(value = artifacts$fit$e$x)
+  }, needs = "fit")
+  s <- with_measure(s, "second", function(artifacts, context) {
+    data.frame(value = artifacts$fit$e$x)
+  }, needs = "fit")
+  for (kept in list(character(), "fit")) {
+    m <- run_study(with_retention(s, kept), 1)$measurements
+    expect_equal(m$value[m$measurement == "first"], 99)
+    expect_equal(m$value[m$measurement == "second"], 1)
+  }
+})
+
+test_that("a comparison does not see what another comparison did to an artifact", {
+  s <- with_comparison(env_fit_study(), "first", function(results, artifacts, context) {
+    artifacts$m$fit$e$x <- 99
+    data.frame(value = artifacts$m$fit$e$x)
+  }, needs = "fit")
+  s <- with_comparison(s, "second", function(results, artifacts, context) {
+    data.frame(value = artifacts$m$fit$e$x)
+  }, needs = "fit")
+  for (kept in list(character(), "fit")) {
+    cmp <- run_study(with_retention(s, kept), 1)$comparisons
+    expect_equal(cmp$value[cmp$comparison == "first"], 99)
+    expect_equal(cmp$value[cmp$comparison == "second"], 1)
+  }
+})
