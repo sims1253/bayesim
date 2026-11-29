@@ -290,3 +290,47 @@ test_that("an accepted promise is its value on every backend", {
   expect_equal(run_study(s, 1, backend = sequential_backend())$measurements$value, 5)
   expect_identical(on_worker(transport(fit), NULL, NULL)$v, 5)
 })
+
+# S22, S20, S35: one traversal ---------------------------------------------------------
+
+test_that("a closure in a pairlist travels with what it reads", {
+  skip_if_not_installed("callr")
+  local_globals(x = 5)
+  local_globals(p = in_global(pairlist(fn = function() x, gap = quote(expr = ))))
+  fit <- in_global(function(data, context) list(v = p$fn()))
+  expect_equal(on_worker(transport(fit), NULL, NULL)$v, 5)
+  # The missing entry stays.
+  copy <- get("p", environment(transport(fit)))
+  expect_true(is.pairlist(copy))
+  expect_identical(names(copy), c("fn", "gap"))
+  before <- identity_of(fit)
+  assign("x", 6, globalenv())
+  expect_false(identical(identity_of(fit), before))
+})
+
+test_that("the order of a formula's attributes is part of the identity", {
+  e <- new.env(parent = baseenv())
+  a <- stats::as.formula("y ~ x", env = e)
+  b <- a
+  attributes(b) <- rev(attributes(a))
+  expect_false(identical(attributes(a), attributes(b)))
+  expect_false(identical(identity_of(returning(a)), identity_of(returning(b))))
+})
+
+test_that("an environment captured as a value keeps its private parents", {
+  p <- list2env(list(x = 1L), parent = baseenv())
+  e <- new.env(parent = p)
+  cb <- returning(e)
+  copy <- transport(cb)()
+  expect_identical(get("x", envir = copy), 1L)
+  expect_false(identical(parent.env(copy), p))
+  before <- identity_of(cb)
+  p$x <- 2L
+  expect_false(identical(identity_of(cb), before))
+  skip_if_not_installed("callr")
+  reads <- function(env) {
+    force(env)
+    function() get("x", envir = env)
+  }
+  expect_identical(on_worker(transport(reads(e))), 2L)
+})

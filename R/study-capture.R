@@ -3,9 +3,10 @@
 # A study's callbacks run on worker processes that do not share the
 # controller's global environment. At planning, .capture() turns each
 # callback, each method's settings and each condition row into a transport
-# form. The identity that keys are built from is a digest of that form, so
-# what is hashed is what travels: a binding counts in the identity exactly
-# when a worker receives it.
+# form. One walk builds the transport form and, from the same visits, the
+# stable form that the identity digests, so what is hashed is what
+# travels: a binding counts in the identity exactly when a worker receives
+# it. Every backend, the sequential one included, runs the transport form.
 #
 # The transport form of a value:
 #
@@ -18,11 +19,14 @@
 #   an attached package) is bound by reference in the last copy of the
 #   chain. It travels as a namespace reference and counts by package,
 #   version and name. A name that base defines is not copied.
-# * An environment reached as a value is copied with all its bindings.
+# * An environment reached as a value is copied with all its bindings, and
+#   so are its parents up to an environment that every R process has or
+#   the global environment.
 # * A formula's environment is copied with the bindings that the names in
 #   the formula read there.
-# * Lists, expressions, calls and attributes are rewritten part by part.
-#   Attributes keep their order.
+# * Lists, expressions, calls, pairlists and attributes are rewritten part
+#   by part. Missing entries stay, and attributes keep their order. Source
+#   references are dropped.
 #
 # .capture() refuses, and names the callback and the binding, anything that
 # it cannot carry exactly: an active binding, a promise of a name or a call
@@ -61,12 +65,31 @@
   state <- new.env(parent = emptyenv())
   state$label <- label
   state$envs <- list()
+  state$meta <- list()
+  state$bound <- list()
   state$closures <- list()
   state$filled <- new.env(parent = emptyenv())
   state$bindings <- list()
-  value <- .capture_value(x, state, name)
-  .capture_check_size(value, state, name)
-  list(value = value, id = .value_id(value))
+  out <- .capture_value(x, state, name)
+  .capture_check_size(out$value, state, name)
+  list(value = out$value, id = .capture_id(out$stable, state))
+}
+
+# One visit returns both forms of a value: `value`, what a worker receives,
+# and `stable`, what its identity digests. Both come from the same branch
+# of the same walk, so no place is in one and not in the other.
+.cap <- function(value, stable) list(value = value, stable = stable)
+
+# The identity: the stable form of the value, and for each copied
+# environment, by its place in the walk, the stable forms of the bindings
+# that the copy holds, its parent and its attributes.
+.capture_id <- function(stable, state) {
+  envs <- lapply(seq_along(state$envs), function(slot) {
+    bound <- state$bound[[slot]]
+    names <- .radix_sort(ls(bound, all.names = TRUE, sorted = FALSE))
+    list(names, lapply(names, function(n) bound[[n]]), state$meta[[slot]])
+  })
+  .digest(list("value", stable, envs))
 }
 
 # `problem` and `hint` are cli templates; `{name}` in them is the binding.
@@ -89,7 +112,7 @@
 
 .capture_value <- function(x, state, path) {
   if (is.null(x)) {
-    return(x)
+    return(.cap(NULL, NULL))
   }
   type <- typeof(x)
   if (type == "externalptr") {
@@ -104,57 +127,77 @@
     .capture_refuse(state, path, "It is a connection, which does not survive serialisation.",
                     "Open the connection inside the function instead of capturing it.")
   }
-  if (type == "closure") {
-    return(.capture_closure(x, state, path))
+  if (type == "symbol") {
+    return(.cap(x, list("symbol", as.character(x))))
   }
   if (type %in% c("builtin", "special")) {
-    return(x)
+    return(.cap(x, list("primitive", .primitive_name(x))))
+  }
+  if (type == "closure") {
+    return(.capture_closure(x, state, path))
   }
   if (type == "environment") {
     return(.capture_env_value(x, state, path))
   }
-  if (type %in% c("list", "expression", "language")) {
-    x <- .capture_parts(x, state, path)
+  if (type %in% c("list", "expression", "language", "pairlist")) {
+    parts <- .capture_parts(x, state, path)
+    x <- parts$value
+    data <- list(names(x), parts$stable)
+  } else {
+    data <- x
+    if (type == "S4") {
+      data <- NULL
+    } else {
+      attributes(data) <- NULL
+    }
   }
-  .capture_attributes(x, state, path)
+  attrs <- .capture_attributes(x, state, path)
+  .cap(attrs$value, list("data", type, isS4(x), data, attrs$stable))
 }
 
-# Replace the parts of a list, expression or call that capture changes.
+# The parts of a list, expression, call or pairlist. Missing entries (the
+# empty symbol) and symbols stay as they are. The value is rebuilt only when
+# a part changed, with the type, the names and the attributes of `x`.
 .capture_parts <- function(x, state, path) {
   parts <- as.list(x)
   keys <- names(parts)
+  stable <- vector("list", length(parts))
   changed <- FALSE
   for (i in seq_along(parts)) {
-    if (is.null(parts[[i]]) || is.symbol(parts[[i]])) {
+    if (is.symbol(parts[[i]])) {
+      stable[i] <- list(list("symbol", as.character(parts[[i]])))
       next
     }
     key <- if (!is.null(keys) && nzchar(keys[[i]])) keys[[i]] else paste0("[[", i, "]]")
     old <- parts[[i]]
     new <- .capture_value(old, state, .capture_path(path, key))
-    if (!identical(new, old)) {
-      parts[[i]] <- new
+    stable[i] <- list(new$stable)
+    if (!identical(new$value, old)) {
+      parts[i] <- list(new$value)
       changed <- TRUE
     }
   }
   if (!changed) {
-    return(x)
+    return(list(value = x, stable = stable))
   }
-  if (is.call(x)) {
-    out <- as.call(parts)
-  } else {
-    out <- parts
-    if (is.expression(x)) out <- as.expression(out)
-  }
+  out <- switch(typeof(x),
+    language = as.call(parts),
+    pairlist = as.pairlist(parts),
+    expression = as.expression(parts),
+    parts
+  )
   attributes(out) <- attributes(x)
-  out
+  list(value = out, stable = stable)
 }
 
-# Replace the attributes that capture changes, in place, so that their
-# order stays.
+# The attributes of `x`, in place and in their order. Source references are
+# dropped: a worker does not need them, and they hold the source file.
 .capture_attributes <- function(x, state, path) {
   attrs <- attributes(x)
+  stable <- list()
   for (nm in names(attrs)) {
     if (nm %in% c("srcref", "srcfile", "wholeSrcref")) {
+      attr(x, nm) <- NULL
       next
     }
     old <- attrs[[nm]]
@@ -164,26 +207,28 @@
     } else {
       .capture_value(old, state, where)
     }
-    if (!identical(new, old)) {
-      attr(x, nm) <- new
+    stable[[length(stable) + 1L]] <- list(nm, new$stable)
+    if (!identical(new$value, old)) {
+      attr(x, nm) <- new$value
     }
   }
-  x
+  list(value = x, stable = if (length(stable)) stable)
 }
 
 .capture_closure <- function(f, state, path) {
   env <- environment(f)
   if (.is_shared_env(env)) {
     # A package function travels as a namespace reference.
-    return(f)
+    return(.cap(f, .stable_package_function(f, env)))
   }
-  for (s in state$closures) {
-    if (identical(s$original, f)) {
-      return(s$copy)
+  for (i in seq_along(state$closures)) {
+    if (identical(state$closures[[i]]$original, f)) {
+      return(.cap(state$closures[[i]]$copy, list("closure", "seen", i)))
     }
   }
   copy <- utils::removeSource(f)
-  environment(copy) <- .capture_crate(env, state)$copy
+  crate <- .capture_crate(env, state)
+  environment(copy) <- crate$copy
   slot <- length(state$closures) + 1L
   state$closures[[slot]] <- list(original = f, copy = copy)
   if (.uses_free_dots(f) && !is.null(.find_binding("...", env))) {
@@ -196,13 +241,22 @@
   for (name in .closure_names(f)) {
     .capture_name(name, env, state, path)
   }
-  copy <- .capture_attributes(copy, state, path)
+  attrs <- .capture_attributes(copy, state, path)
+  copy <- attrs$value
   state$closures[[slot]]$copy <- copy
-  copy
+  pkgs <- .radix_sort(unique(.qualified_packages(body(f))))
+  .cap(copy, list(
+    "closure",
+    .fn_shape(f),
+    list("env", crate$slot),
+    lapply(stats::setNames(nm = pkgs), .package_version),
+    attrs$stable
+  ))
 }
 
 # The copy of `env`. Copies are made once per environment, and registered
-# before they are filled, so that cycles end.
+# before they are filled, so that cycles end. The parent of a copy is the
+# copy of the parent, up to an environment that every R process has.
 .capture_crate <- function(env, state) {
   for (s in state$envs) {
     if (identical(s$original, env)) {
@@ -213,54 +267,79 @@
   slot <- length(state$envs) + 1L
   entry <- list(original = env, copy = copy, slot = slot, whole = FALSE)
   state$envs[[slot]] <- entry
+  state$bound[[slot]] <- new.env(parent = emptyenv())
   if (identical(env, globalenv())) {
     parent.env(copy) <- baseenv()
+    state$meta[slot] <- list(list("global"))
     return(entry)
   }
   parent <- parent.env(env)
-  parent.env(copy) <- if (.is_shared_env(parent)) parent else .capture_crate(parent, state)$copy
+  if (.is_shared_env(parent)) {
+    parent.env(copy) <- parent
+    parent_stable <- .stable_shared_env(parent)
+  } else {
+    p <- .capture_crate(parent, state)
+    parent.env(copy) <- p$copy
+    parent_stable <- list("env", p$slot)
+  }
   attrs <- attributes(env)
+  attr_stable <- list()
   for (nm in names(attrs)) {
-    attr(copy, nm) <- .capture_value(attrs[[nm]], state, paste0("attr(environment, \"", nm, "\")"))
+    a <- .capture_value(attrs[[nm]], state, paste0("attr(environment, \"", nm, "\")"))
+    attr(copy, nm) <- a$value
+    attr_stable[[length(attr_stable) + 1L]] <- list(nm, a$stable)
   }
   if (isS4(env)) {
     copy <- asS4(copy)
     entry$copy <- copy
     state$envs[[slot]] <- entry
   }
+  state$meta[slot] <- list(list("copy", parent_stable, isS4(env), attr_stable))
   entry
 }
 
-# An environment reached as a value travels with all its bindings.
+# An environment reached as a value travels with all its bindings, and with
+# all the bindings of its parents up to an environment that every R process
+# has (a namespace, a package, base or the empty environment) or the global
+# environment. An R6 object and the objects of most packages that hold state
+# are environments with private parents.
 .capture_env_value <- function(e, state, path) {
   if (.is_shared_env(e)) {
-    return(e)
+    return(.cap(e, .stable_shared_env(e)))
   }
   if (identical(e, globalenv())) {
     .capture_refuse(state, path, "It is the global environment, which a worker does not share.",
                     "Capture the values that the function needs instead.")
   }
   entry <- .capture_crate(e, state)
-  if (!entry$whole) {
-    entry$whole <- TRUE
-    state$envs[[entry$slot]] <- entry
-    names <- .radix_sort(ls(e, all.names = TRUE, sorted = FALSE))
-    for (name in names) {
-      .capture_fill(entry, name, e, state, .capture_path(path, name))
+  home <- e
+  where <- path
+  while (!.is_shared_env(home) && !identical(home, globalenv())) {
+    crate <- .capture_crate(home, state)
+    if (!crate$whole) {
+      crate$whole <- TRUE
+      state$envs[[crate$slot]] <- crate
+      names <- .radix_sort(ls(home, all.names = TRUE, sorted = FALSE))
+      for (name in names) {
+        .capture_fill(crate, name, home, state, .capture_path(where, name))
+      }
     }
+    home <- parent.env(home)
+    where <- paste0("parent.env(", if (nzchar(where)) where else "value", ")")
   }
-  entry$copy
+  .cap(entry$copy, list("env", entry$slot))
 }
 
 # A formula's environment, with the bindings that the formula's names read.
 .capture_formula_env <- function(x, env, state, path) {
   if (.is_shared_env(env)) {
-    return(env)
+    return(.cap(env, .stable_shared_env(env)))
   }
   for (name in .radix_sort(unique(all.names(x)))) {
     .capture_name(name, env, state, path)
   }
-  .capture_crate(env, state)$copy
+  crate <- .capture_crate(env, state)
+  .cap(crate$copy, list("env", crate$slot))
 }
 
 # Copy the binding that `name` reads from `env`, as R looks it up, into
@@ -310,10 +389,11 @@
   } else {
     .capture_binding(name, home, state, path)
   }
-  value <- .capture_value(value, state, path)
-  assign(name, value, envir = entry$copy)
+  out <- .capture_value(value, state, path)
+  assign(name, out$value, envir = entry$copy)
+  assign(name, out$stable, envir = state$bound[[entry$slot]])
   if (!.is_shared_env(home)) {
-    state$bindings[[path]] <- value
+    state$bindings[[path]] <- out$value
   }
   invisible()
 }
@@ -568,113 +648,28 @@
 
 # Identity ---------------------------------------------------------------------
 #
-# The identity of a transport form is a digest of .stable(), a form of it
-# that digests the same in every session:
+# The identity of a captured value is a digest of the stable form that the
+# capture walk builds next to the transport form (see .capture_value()). It
+# digests the same in every session:
 #
-# * Atomic values and lists carry their attributes in their order, classed
-#   lists included. An S4 object carries its data part and its slots.
+# * Atomic values, lists, expressions, calls and pairlists carry their
+#   type, their S4 bit, their names, their parts in order (missing entries
+#   included) and their attributes in order. A formula's environment counts
+#   in its place among the attributes.
 # * A closure counts by its formals and body, its environment, the packages
-#   its body names with `::`, and its attributes. Its environment is a copy
-#   that holds only what the closure reads, so a binding that it does not
-#   read does not count.
+#   its body names with `::`, and its attributes.
 # * A package function counts by package, version and name. Its body does
 #   not count, because the version names it.
 # * A primitive counts by name.
-# * A formula counts by its text, its environment and its attributes.
-# * An environment counts by its bindings, in radix order of their names,
-#   its parent and its attributes. Namespaces and package environments count
-#   by name and version.
-# * Closures and environments that the walk has already entered count by
-#   their place in the walk, so cycles end.
+# * A copied environment counts by its place in the walk. The identity
+#   holds, for each place, the bindings that the copy holds, in radix order
+#   of their names, its parent and its attributes. Namespaces and package
+#   environments count by name and version.
+# * A closure that the walk has already entered counts by its place, so
+#   cycles end.
 #
 # Every order that feeds a digest is a radix order, which does not depend on
 # the locale.
-
-.value_id <- function(value) {
-  .digest(list("value", .stable(value)))
-}
-
-.stable <- function(x, state = .stable_state()) {
-  if (is.null(x)) {
-    return(NULL)
-  }
-  if (is.function(x)) {
-    return(.stable_function(x, state))
-  }
-  if (is.environment(x)) {
-    return(.stable_env(x, state))
-  }
-  if (inherits(x, "formula")) {
-    return(.stable_formula(x, state))
-  }
-  attrs <- .stable_attrs(attributes(x), state)
-  if (isS4(x)) {
-    data <- x
-    attributes(data) <- NULL
-    data <- if (typeof(x) != "S4") .stable(data, state)
-    return(list("S4", typeof(x), data, attrs))
-  }
-  if (is.list(x)) {
-    y <- unclass(x)
-    items <- lapply(seq_along(y), function(i) .stable(y[[i]], state))
-    return(list("list", typeof(x), items, attrs))
-  }
-  if (is.null(attrs)) {
-    return(x)
-  }
-  attributes(x) <- NULL
-  list("attributes", x, attrs)
-}
-
-.stable_state <- function() {
-  state <- new.env(parent = emptyenv())
-  state$seen <- list()
-  state
-}
-
-.stable_attrs <- function(attrs, state) {
-  attrs$srcref <- NULL
-  attrs$srcfile <- NULL
-  attrs$wholeSrcref <- NULL
-  if (!length(attrs)) {
-    return(NULL)
-  }
-  lapply(attrs, .stable, state = state)
-}
-
-# The place of `x` in the walk if the walk has entered it, or NULL after
-# entering it now.
-.stable_enter <- function(x, state) {
-  for (i in seq_along(state$seen)) {
-    if (identical(state$seen[[i]], x)) {
-      return(list("seen", i))
-    }
-  }
-  state$seen[[length(state$seen) + 1L]] <- x
-  NULL
-}
-
-.stable_function <- function(f, state) {
-  if (is.primitive(f)) {
-    return(list("primitive", .primitive_name(f)))
-  }
-  env <- environment(f)
-  if (.is_shared_env(env)) {
-    return(.stable_package_function(f, env))
-  }
-  seen <- .stable_enter(f, state)
-  if (!is.null(seen)) {
-    return(seen)
-  }
-  pkgs <- .radix_sort(unique(.qualified_packages(body(f))))
-  list(
-    "closure",
-    .fn_shape(f),
-    .stable_env(env, state),
-    lapply(stats::setNames(nm = pkgs), .package_version),
-    .stable_attrs(attributes(f), state)
-  )
-}
 
 .stable_package_function <- function(f, env) {
   pkg <- .env_package(env)
@@ -687,54 +682,9 @@
   )
 }
 
-.stable_env <- function(e, state) {
-  if (identical(e, globalenv())) {
-    return(list("environment", "global"))
-  }
-  if (.is_shared_env(e)) {
-    pkg <- .env_package(e)
-    return(list("environment", .env_label(e), .package_version(pkg)))
-  }
-  seen <- .stable_enter(e, state)
-  if (!is.null(seen)) {
-    return(seen)
-  }
-  names <- .radix_sort(ls(e, all.names = TRUE, sorted = FALSE))
-  values <- lapply(names, function(name) .stable(.get_binding(name, e), state))
-  list(
-    "environment",
-    names,
-    values,
-    .stable_env(parent.env(e), state),
-    isS4(e),
-    .stable_attrs(attributes(e), state)
-  )
-}
-
-.stable_formula <- function(x, state) {
-  env <- environment(x)
-  attrs <- attributes(x)
-  attrs$.Environment <- NULL
-  text <- x
-  attributes(text) <- NULL
-  list(
-    "formula",
-    deparse(text),
-    if (is.environment(env)) .stable_env(env, state),
-    .stable_attrs(attrs, state)
-  )
-}
-
-# A binding's value. Capture refuses the bindings that get() cannot read;
-# this keeps the identity defined for any environment.
-.get_binding <- function(name, env) {
-  if (bindingIsActive(name, env)) {
-    return(list("active binding"))
-  }
-  tryCatch(
-    get(name, envir = env, inherits = FALSE),
-    error = function(e) list("unreadable binding", conditionMessage(e))
-  )
+# An environment that every R process has, by name and version.
+.stable_shared_env <- function(e) {
+  list("environment", .env_label(e), .package_version(.env_package(e)))
 }
 
 .primitive_name <- function(f) {
