@@ -42,7 +42,7 @@ r2_test_metric()
 #>  @ needs       : chr "predictions"
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "mean"
-#>  @ schema      :List of 3
+#>  @ schema      : List of 3
 #>  .. $ value    :List of 3
 #>  ..  ..$ role       : chr "estimate"
 #>  ..  ..$ aggregation: chr "mean"

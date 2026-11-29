@@ -47,7 +47,7 @@ rmse_loo_metric()
 #>  @ needs       : chr [1:2] "loo" "epred"
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "mean"
-#>  @ schema      :List of 3
+#>  @ schema      : List of 3
 #>  .. $ value       :List of 3
 #>  ..  ..$ role       : chr "estimate"
 #>  ..  ..$ aggregation: chr "mean"
