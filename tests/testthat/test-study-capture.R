@@ -251,3 +251,42 @@ test_that("argument names and formal names are not variables", {
   }
   expect_identical(identity_of(make(1, 1)), identity_of(make(2, 2)))
 })
+
+# S33 --------------------------------------------------------------------------------
+
+test_that("a quote() promise counts as a value only when quote is base::quote", {
+  make <- function(k) function(data, context) list(k = k)
+  fit <- local({
+    quote <- function(x) k
+    k <- 5
+    make(quote(k))
+  })
+  expect_error(
+    plan_study(one_method(fit), 1),
+    "Method \"m\" \\(fit\\) captures .k.*not forced"
+  )
+  # A qualified quote whose `::` is not base's is refused too.
+  fit <- local({
+    `::` <- function(pkg, name) function(x) 7
+    make(base::quote(1))
+  })
+  expect_error(plan_study(one_method(fit), 1), "not forced")
+})
+
+test_that("an accepted promise is its value on every backend", {
+  skip_if_not_installed("callr")
+  # The callback inspects its factory's promise. The capture replaces the
+  # promise by its value, so the sequential backend, which runs the
+  # captured callback, and a fresh process see the same value.
+  make <- function(x) function(data, context) {
+    list(v = substitute(x, parent.env(environment())))
+  }
+  fit <- do.call(make, list(5), quote = TRUE)
+  s <- study("promise", data.frame(condition_id = "a"), function(condition, context) 1)
+  s <- with_methods(s, m = study_method(fit))
+  s <- with_measure(s, "v", function(artifacts, context) {
+    data.frame(value = artifacts$fit$v)
+  }, needs = "fit")
+  expect_equal(run_study(s, 1, backend = sequential_backend())$measurements$value, 5)
+  expect_identical(on_worker(transport(fit), NULL, NULL)$v, 5)
+})

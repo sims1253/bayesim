@@ -335,8 +335,7 @@
     do.call(substitute, list(as.name(name), env))
   }
   # do.call() and callr pass values as `quote(<value>)`, which reads nothing.
-  quoted <- is.call(code) &&
-    (identical(code[[1L]], quote(quote)) || identical(code[[1L]], quote(base::quote)))
+  quoted <- is.call(code) && .is_base_quote(code, name, env)
   if (is.language(code) && !quoted) {
     .capture_refuse(state, path, "It is a promise that is not forced yet, so it reads {.code {code}} when the callback first runs.",
                     "Call {.code force({name})} in the function that makes the callback.",
@@ -349,6 +348,26 @@
                     "Give the argument a value in the function that makes the callback.")
   }
   value
+}
+
+# Whether the code of the unforced promise `name` in `env` is a call of
+# base::quote(): `quote(<x>)` or `base::quote(<x>)`, with `quote` or `::`
+# resolving to base's function in the promise's own environment. A local
+# function of that name may read anything.
+.is_base_quote <- function(code, name, env) {
+  head <- code[[1L]]
+  qualified <- is.call(head) && length(head) == 3L &&
+    identical(head[[1L]], quote(`::`)) &&
+    identical(head[[2L]], quote(base)) && identical(head[[3L]], quote(quote))
+  if (!identical(head, quote(quote)) && !qualified) {
+    return(FALSE)
+  }
+  # enquo() in the promise's frame returns the promise's environment
+  # without forcing it.
+  quo <- rlang::eval_bare(as.call(list(rlang::enquo, as.name(name))), env)
+  penv <- rlang::quo_get_env(quo)
+  fn <- if (qualified) "::" else "quote"
+  identical(get0(fn, envir = penv, mode = "function"), get(fn, envir = baseenv()))
 }
 
 .capture_check_size <- function(value, state, name) {
