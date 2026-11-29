@@ -55,6 +55,15 @@ Post-review hardening of the 2.0.0 engine, metrics, and analysis layer.
   unused in-memory checkpoint store.
 * Adaptive stopping now warns when its evaluation step fails instead of
   passing silently.
+* Runs that write results no longer fail under S7 1.0.0 with "No method
+  asJSON S3 class: S7_class_ref": S7's own bookkeeping attributes and its
+  marker for a property set to `NULL` no longer enter the specs of fitters
+  and metrics. For fitters and metrics that were only constructed, not
+  modified afterwards, specs, config fingerprints and run manifests are the
+  same under S7 1.0.0 as under S7 0.2.2, so runs using them still resume
+  after upgrading S7. A data generator that captures an S7 object, such as
+  one from `forward_sim_generator()`, still gets a fingerprint that changes
+  with the S7 version.
 
 ## Metrics
 
