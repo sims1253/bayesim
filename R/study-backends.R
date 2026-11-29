@@ -12,8 +12,12 @@
 #'
 #' With `mirai_backend()`, the study keeps at most two jobs per worker
 #' submitted at a time, and submits the next job as soon as one finishes.
-#' There is no barrier between batches, so a slow fit holds up one worker
-#' only. Each worker writes its record to the store when its job finishes.
+#' There is no barrier between batches. `mirai_backend(n)` starts its daemons
+#' with a dispatcher, which gives each job to a free daemon, so a slow fit
+#' holds up one worker only. Daemons that you start yourself without a
+#' dispatcher take jobs in turn, so a job can wait behind a slow fit on its
+#' daemon while other daemons are free. Each worker writes its record to the
+#' store when its job finishes.
 #'
 #' @section Backend contract:
 #' A backend is a list of class `bayesim_backend` with a `name` and a
@@ -27,7 +31,10 @@
 #'   list of `list(id = , value = )` for the finished jobs. `value` is the
 #'   value of `worker(job)`, or an error object when the job could not run.
 #' * `close()`: stop unfinished jobs and free resources. [run_study()] calls
-#'   it once, also after an error or an interrupt.
+#'   it once, also after an error or an interrupt. Stopping is best effort:
+#'   a job that is already running can finish after `close()` returns. The
+#'   store stays correct, because a job holds its claim until it has
+#'   published.
 #'
 #' A backend must send `worker` to each process once, not with each job: it
 #' contains all the study's functions.
