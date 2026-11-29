@@ -92,14 +92,19 @@ test_that("checkpoint recovery falls back after checksum corruption", {
   expect_equal(recovered$results_df$value, 1)
 })
 
-test_that("component specs hold only the declared S7 properties", {
+test_that("component specs hold no S7 bookkeeping attributes", {
   fitter <- LinearRegressionFitter(n_draws = 10L)
   metric <- coverage_metric()
   fitter_spec <- bayesim:::capture_fitter_spec(fitter)
   metric_spec <- bayesim:::capture_metrics_spec(list(metric))[[1]]
 
-  # S7's own bookkeeping attributes differ between S7 versions and must not
-  # reach the fingerprint or the run manifest.
+  # S7's own attributes differ between S7 versions and must not reach the
+  # fingerprint or the run manifest.
+  for (spec in list(fitter_spec, metric_spec)) {
+    nms <- names(spec$properties)
+    expect_false(any(nms %in% c("class", "S7_class")))
+    expect_false(any(startsWith(nms, "_S7_")))
+  }
   expect_identical(names(fitter_spec$properties), names(S7::props(fitter)))
   expect_identical(names(metric_spec$properties), names(S7::props(metric)))
   expect_no_error(jsonlite::toJSON(
@@ -115,4 +120,48 @@ test_that("component specs hold only the declared S7 properties", {
   expect_false(
     "stan_file" %in% names(bayesim:::capture_fitter_spec(inline)$properties)
   )
+})
+
+test_that("a property stored under another attribute name reaches the spec", {
+  # A custom getter and setter may keep a property's value in an attribute
+  # that is not named like the property; two settings must stay apart.
+  BackedFitter <- S7::new_class(
+    "BackedFitter",
+    parent = Fitter,
+    properties = list(
+      scale = S7::new_property(
+        S7::class_double,
+        getter = function(self) attr(self, "scale_store"),
+        setter = function(self, value) {
+          attr(self, "scale_store") <- value
+          self
+        },
+        default = 1
+      )
+    )
+  )
+  narrow <- BackedFitter(scale = 1)
+  wide <- BackedFitter(scale = 5)
+  make_config <- function(fitter) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = function(data_spec, task_ctx) {
+        list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+      },
+      fitter = fitter,
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  expect_false(identical(
+    bayesim:::capture_fitter_spec(narrow),
+    bayesim:::capture_fitter_spec(wide)
+  ))
+  expect_false(identical(
+    config_fingerprint(make_config(narrow)),
+    config_fingerprint(make_config(wide))
+  ))
 })

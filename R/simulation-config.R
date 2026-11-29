@@ -719,23 +719,26 @@ capture_function_signature <- function(fn) {
   )
 }
 
-#' Stored properties of an S7 object
+#' Stored state of an S7 object
 #'
-#' The object's declared properties that hold a value, in stored order, read
-#' through `S7::prop_names()`. S7's own bookkeeping attributes (`S7_class`
-#' before S7 1.0.0, `_S7_class` and `_S7_version` from 1.0.0) are not
-#' properties, so component specs, and with them the fingerprint and the run
-#' manifest, are the same across S7 versions. A `NULL` property has no stored
-#' value and stays out, as it always has.
+#' Every attribute of the object, in stored order, except `class` and S7's
+#' own bookkeeping: `S7_class` before S7 1.0.0, and from 1.0.0 everything
+#' under S7's `_S7_` prefix (`_S7_class`, `_S7_version`). The prefix rather
+#' than a list of names keeps attributes that a later S7 adds under it out of
+#' component specs too. Attributes are kept rather than declared property
+#' names because a property with a custom getter and setter may store its
+#' value under another attribute name. Keeps component specs, and with them
+#' the fingerprint and the run manifest, the same across S7 versions.
 #'
 #' @param x An S7 object.
 #'
-#' @return A named list of property values.
+#' @return A named list of attribute values.
 #'
 #' @noRd
-s7_stored_props <- function(x) {
+s7_object_state <- function(x) {
   attrs <- attributes(x)
-  attrs[intersect(names(attrs), S7::prop_names(x))]
+  nms <- names(attrs)
+  attrs[!(nms %in% c("class", "S7_class") | startsWith(nms, "_S7_"))]
 }
 
 #' Capture Fitter Specification
@@ -753,7 +756,7 @@ capture_fitter_spec <- function(fitter) {
   }
 
   if (S7::S7_inherits(fitter)) {
-    props <- s7_stored_props(fitter)
+    props <- s7_object_state(fitter)
 
     return(list(
       class = class(fitter)[1],
@@ -782,7 +785,7 @@ capture_metrics_spec <- function(metrics) {
 
   specs <- lapply(metrics, function(m) {
     if (S7::S7_inherits(m)) {
-      props <- s7_stored_props(m)
+      props <- s7_object_state(m)
 
       list(
         class = class(m)[1],
