@@ -165,3 +165,71 @@ test_that("a property stored under another attribute name reaches the spec", {
     config_fingerprint(make_config(wide))
   ))
 })
+
+test_that("a property set to NULL after construction is left out of the spec", {
+  # S7 >= 1.0.0 stores a NULL assigned to a property as a marker symbol,
+  # where S7 0.2.2 removed the attribute; the spec must not tell them apart.
+  stan_code <- "parameters { real theta; } model { theta ~ normal(0, 1); }"
+  stan_data <- function(data_bundle, fit_spec) list()
+  built <- CmdStanFitter(stan_code = stan_code, stan_data = stan_data)
+  assigned <- CmdStanFitter(
+    stan_code = stan_code,
+    stan_data = stan_data,
+    init = 0.5
+  )
+  assigned@init <- NULL
+  via_set_props <- S7::set_props(
+    CmdStanFitter(stan_code = stan_code, stan_data = stan_data, init = 0.5),
+    init = NULL
+  )
+
+  OffsetMetric <- S7::new_class(
+    "OffsetMetric",
+    parent = Metric,
+    properties = list(
+      name = S7::new_property(S7::class_character, default = "offset"),
+      offset = S7::new_property(S7::class_any, default = NULL)
+    )
+  )
+  metric_built <- OffsetMetric()
+  metric_assigned <- OffsetMetric(offset = 1)
+  metric_assigned@offset <- NULL
+
+  make_config <- function(fitter, metric) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "m"),
+      data_generator = function(data_spec, task_ctx) {
+        list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+      },
+      fitter = fitter,
+      metrics = list(metric),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+  as_json <- function(spec) {
+    jsonlite::toJSON(spec, auto_unbox = TRUE, digits = NA, null = "null")
+  }
+  fitter_spec <- function(x) bayesim:::capture_fitter_spec(x)
+  metric_spec <- function(x) bayesim:::capture_metrics_spec(list(x))
+
+  for (fitter in list(assigned, via_set_props)) {
+    expect_identical(fitter_spec(fitter), fitter_spec(built))
+    expect_identical(as_json(fitter_spec(fitter)), as_json(fitter_spec(built)))
+  }
+  expect_identical(metric_spec(metric_assigned), metric_spec(metric_built))
+  expect_identical(
+    as_json(metric_spec(metric_assigned)),
+    as_json(metric_spec(metric_built))
+  )
+  expected <- config_fingerprint(make_config(built, metric_built))
+  expect_identical(
+    config_fingerprint(make_config(assigned, metric_assigned)),
+    expected
+  )
+  expect_identical(
+    config_fingerprint(make_config(via_set_props, metric_assigned)),
+    expected
+  )
+})

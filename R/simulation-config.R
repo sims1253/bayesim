@@ -730,6 +730,11 @@ capture_function_signature <- function(fn) {
 #' value under another attribute name. Keeps component specs, and with them
 #' the fingerprint and the run manifest, the same across S7 versions.
 #'
+#' A property set to `NULL` after construction is dropped too. S7 0.2.2
+#' removed its attribute; S7 1.0.0 stores the marker symbol `\001NULL\001`
+#' instead (`pseudo_null()` in S7's `src/prop.c`, which S7 does not export).
+#' Only that exact symbol is dropped, not symbols in general.
+#'
 #' @param x An S7 object.
 #'
 #' @return A named list of attribute values.
@@ -738,7 +743,9 @@ capture_function_signature <- function(fn) {
 s7_object_state <- function(x) {
   attrs <- attributes(x)
   nms <- names(attrs)
-  attrs[!(nms %in% c("class", "S7_class") | startsWith(nms, "_S7_"))]
+  attrs <- attrs[!(nms %in% c("class", "S7_class") | startsWith(nms, "_S7_"))]
+  s7_null <- as.name("\001NULL\001")
+  Filter(function(value) !identical(value, s7_null), attrs)
 }
 
 #' Capture Fitter Specification
