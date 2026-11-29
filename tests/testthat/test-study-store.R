@@ -464,6 +464,36 @@ test_that("a process that loses the race to publish a transient artifact uses it
   expect_length(out$files, 0L)
 })
 
+test_that("a writer whose link fails on a file that then vanishes publishes again", {
+  st <- local_store()
+  path <- bayesim:::.store_file(st, "transient", fit_name(1L))
+  # Another process published the file first.
+  bayesim:::.write_payload("other", path)
+  link <- bayesim:::.link_file
+  # A comparison deletes the file right after this writer's link failed on
+  # it, before the writer looks at the destination.
+  deleted <- FALSE
+  local_mocked_bindings(.link_file = function(from, to) {
+    ok <- link(from, to)
+    if (!ok && !deleted) {
+      deleted <<- TRUE
+      unlink(to)
+    }
+    ok
+  })
+  expect_true(bayesim:::.write_payload("mine", path))
+  expect_true(deleted)
+  expect_identical(bayesim:::.read_payload(path), "mine")
+})
+
+test_that("a link that fails with no file at the destination is an error", {
+  st <- local_store()
+  path <- bayesim:::.store_file(st, "transient", fit_name(2L))
+  local_mocked_bindings(.link_file = function(from, to) FALSE)
+  expect_error(bayesim:::.write_payload("mine", path), "Could not publish")
+  expect_false(file.exists(path))
+})
+
 # S30 --------------------------------------------------------------------------------
 
 # A backend that runs each job in this process, inside `wrap`.

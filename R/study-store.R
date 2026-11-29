@@ -234,6 +234,16 @@
 # this call put the file in place and FALSE when the file was already there.
 # No write replaces a file: a file system without hard links is refused when
 # the store opens.
+#
+# A failed link with a file at `path` is a lost race. A failed link with no
+# file at `path` is either a race with a process that deleted the file
+# after the link failed on it (a comparison job deletes transient files) or
+# a link that cannot be made. The writer links again, at most
+# `.publish_tries` times in all. Each further try needs one more delete of
+# the same file between two looks, so the bound only ends a pathological
+# run; a link that cannot be made fails on every try and is an error.
+.publish_tries <- 3L
+
 .write_atomic <- function(x, path, writer) {
   dir <- dirname(path)
   if (!dir.exists(dir)) {
@@ -243,11 +253,13 @@
   on.exit(if (file.exists(tmp)) unlink(tmp), add = TRUE)
   .trace_op("write", path)
   writer(x, tmp)
-  if (.link_file(tmp, path)) {
-    return(invisible(TRUE))
-  }
-  if (file.exists(path)) {
-    return(invisible(FALSE))
+  for (try in seq_len(.publish_tries)) {
+    if (.link_file(tmp, path)) {
+      return(invisible(TRUE))
+    }
+    if (file.exists(path)) {
+      return(invisible(FALSE))
+    }
   }
   cli::cli_abort("Could not publish {.path {path}}: the link to its temporary file failed.")
 }
