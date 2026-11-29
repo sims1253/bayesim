@@ -47,9 +47,12 @@ measurements on kept artifacts.
 Results do not depend on the backend, the number of workers or the order
 in which jobs finish. Several R processes can run the same study on one
 store at the same time. A process claims each job before it runs it, so
-that the others do other work, and usually each job runs once. When a
-claim is older than \code{getOption("bayesim.claim_timeout")} seconds (default
-one day), another process takes the job over. Taking over a job that is
+that the others do other work, and usually each job runs once. A process
+that finds a job claimed uses the other process's record as soon as it is
+written. When a claim is older than \code{getOption("bayesim.claim_timeout")}
+seconds (default one day), another process takes the job over. The
+process that calls \code{run_study()} reads the option and passes it to its
+workers. Taking over a job that is
 still running costs only duplicate work: the first record written wins,
 and every run uses it.
 
