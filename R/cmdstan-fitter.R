@@ -197,11 +197,11 @@ CmdStanFitter <- function(
   if (!is.null(entry) && identical(entry$code, code)) {
     return(entry$model)
   }
-  mod <- if (!is.null(fitter@stan_file)) {
-    cmdstanr::cmdstan_model(
-      stan_file = fitter@stan_file,
-      force_recompile = !is.null(entry)
-    )
+  mod <- if (!is.null(entry)) {
+    cmdstanr::cmdstan_model(stan_file = fitter@stan_file, force_recompile = TRUE)
+  } else if (!is.null(fitter@stan_file)) {
+    # No force_recompile here, so cmdstanr applies its configured default.
+    cmdstanr::cmdstan_model(stan_file = fitter@stan_file)
   } else {
     # cmdstan_model() has no stan_code argument (#106).
     cmdstanr::cmdstan_model(

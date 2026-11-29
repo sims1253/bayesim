@@ -74,6 +74,33 @@ test_that("restoring an earlier Stan file compiles it again (A -> B -> A)", {
   expect_length(calls, 3L)
 })
 
+test_that("a first compile leaves force_recompile to the cmdstanr default", {
+  withr::local_options(list(bayesim.cmdstan_models = NULL))
+  path <- withr::local_tempfile(fileext = ".stan")
+  writeLines("parameters { real theta; } model { theta ~ normal(0, 1); }", path)
+  dots <- list()
+  local_mocked_bindings(
+    cmdstan_model = function(stan_file = NULL, ...) {
+      dots[[length(dots) + 1L]] <<- list(...)
+      list(id = length(dots))
+    },
+    .package = "cmdstanr"
+  )
+  fitter <- CmdStanFitter(
+    stan_file = path,
+    stan_data = function(data_bundle, fit_spec) list()
+  )
+
+  bayesim:::.cmdstan_model(fitter)
+  # Absent, not FALSE, so options(cmdstanr_force_recompile = TRUE) applies.
+  expect_false("force_recompile" %in% names(dots[[1]]))
+
+  writeLines("parameters { real theta; } model { theta ~ normal(10, 1); }", path)
+  bayesim:::.cmdstan_model(fitter)
+  expect_length(dots, 2L)
+  expect_identical(dots[[2]]$force_recompile, TRUE)
+})
+
 test_that("inline stan_code is compiled from a written Stan file", {
   withr::local_options(list(bayesim.cmdstan_models = NULL))
   code <- "parameters { real theta; } model { theta ~ normal(0, 1); }"
