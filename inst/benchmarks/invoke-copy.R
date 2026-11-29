@@ -1,28 +1,36 @@
 # Cost of the input copy in .invoke().
 #
-# .invoke() calls every function of a study with copies of its inputs, made
-# by a serialize() and unserialize() round trip. This script measures that
-# copy on inputs of realistic size, and the share of one study's run time
-# that it takes.
+# .invoke() calls every function of a study. An input that holds a reference
+# object reaches the function as a copy, made by a serialize() and
+# unserialize() round trip; .holds_reference() decides. Any other input is
+# passed as it is. This script measures what .invoke() costs on inputs of
+# realistic size, and the share of one study's run time that it takes.
 #
 # Run manually from the package root, against an installed bayesim:
 #   R_LIBS=<library> Rscript inst/benchmarks/invoke-copy.R [part]
 #
-# `part` is "copy" (the round trip alone, the default), "study" (one
-# end-to-end run) or "all". To compare the study with the copy switched off,
-# install a build whose .invoke() passes list(...) unchanged into a second
-# library and run the "study" part with each library.
+# `part` is "copy" (the cost per input, the default), "study" (one
+# end-to-end run) or "all". To compare builds, install each into its own
+# library, for example one that copies every input and one whose .invoke()
+# passes list(...) unchanged, and run the script with each library.
 #
-# Size is the serialized size of the input. Time is the median elapsed time of `reps` round trips. Peak memory is the
-# largest R heap use during one round trip, beyond the input itself, as
-# gc() reports it. On a loaded machine the times say little: compare runs on
-# the same idle machine.
+# Columns of the "copy" part:
+#   size_mb       serialized size of the input, which counts what an
+#                 environment holds
+#   invoke_s      median elapsed time of `reps` calls of .invoke() with the
+#                 input and a function that does nothing
+#   peak_mb       largest R heap use during one such call, beyond the input
+#                 itself, as gc() reports it
+#   predicate_us  median time of .holds_reference() on the input, in
+#                 microseconds, when the build has it
+#   copied        whether .holds_reference() says that .invoke() copies it
+#
+# On a loaded machine the times say little: compare runs on the same idle
+# machine.
 
 args <- commandArgs(trailingOnly = TRUE)
 part <- if (length(args)) args[[1L]] else "copy"
 library(bayesim)
-
-round_trip <- function(x) unserialize(serialize(list(x), NULL))
 
 draws <- function(p) array(rnorm(4 * 1000 * p), c(1000, 4, p))
 
@@ -33,25 +41,41 @@ holder <- function(payload) {
   list(env = e)
 }
 
+invoke <- function(x) bayesim:::.invoke("benchmark", function(v) NULL, v = x)
+predicate <- if (exists(".holds_reference", asNamespace("bayesim"))) {
+  get(".holds_reference", asNamespace("bayesim"))
+}
+
 measure_copy <- function(label, make, reps = 5L) {
   x <- make()
-  # The serialized size, which counts what an environment holds.
+  if (is.null(x)) {
+    return(NULL)
+  }
   size <- as.numeric(length(serialize(x, NULL)))
   gc(reset = TRUE)
   base <- sum(gc()[, 2L])
   gc(reset = TRUE)
-  y <- round_trip(x)
+  invoke(x)
   peak <- sum(gc()[, 6L]) - base
-  rm(y)
   times <- vapply(seq_len(reps), function(i) {
-    system.time(round_trip(x), gcFirst = TRUE)[["elapsed"]]
+    system.time(invoke(x), gcFirst = TRUE)[["elapsed"]]
   }, numeric(1))
+  us <- NA_real_
+  copied <- NA
+  if (!is.null(predicate)) {
+    n <- 1000L
+    us <- stats::median(vapply(1:5, function(i) {
+      system.time(for (j in seq_len(n)) predicate(x))[["elapsed"]] / n * 1e6
+    }, numeric(1)))
+    copied <- predicate(x)
+  }
   data.frame(
     input = label,
     size_mb = round(size / 1e6, 1),
-    copy_s = round(stats::median(times), 4),
-    mb_per_s = round(size / 1e6 / stats::median(times)),
-    peak_mb = round(peak)
+    invoke_s = round(stats::median(times), 4),
+    peak_mb = round(peak),
+    predicate_us = round(us, 1),
+    copied = copied
   )
 }
 
@@ -66,6 +90,10 @@ if (part %in% c("copy", "all")) {
       as.data.frame(replicate(10, rnorm(1e6), simplify = FALSE),
                     col.names = paste0("v", 1:10))
     },
+    "data.table 1e6 x 10" = function() {
+      if (!requireNamespace("data.table", quietly = TRUE)) return(NULL)
+      data.table::as.data.table(replicate(10, rnorm(1e6), simplify = FALSE))
+    },
     "env holding draws x 1000" = function() holder(draws(1000)),
     "env holding data frame 1e6 x 10" = function() {
       holder(as.data.frame(replicate(10, rnorm(1e6), simplify = FALSE),
@@ -77,9 +105,10 @@ if (part %in% c("copy", "all")) {
 }
 
 # One study: 100 fit jobs. Each fit draws an array of 1,000 parameters, and
-# five measurements read it. Each measurement call copies the array once,
-# so a run with the copy makes 500 copies of 32 MB besides the copies of the
-# data and the contexts. The fit here only draws random numbers; a real fit
+# five measurements read it. A build that copies every input makes 500
+# copies of 32 MB besides the copies of the data and the contexts; the
+# array is plain data, so a build that copies only reference objects makes
+# none of them. The fit here only draws random numbers; a real fit
 # takes longer, so the share of the copy in a real study is smaller.
 if (part %in% c("study", "all")) {
   s <- study("copy", data.frame(condition_id = "a"), function(condition, context) 1)
