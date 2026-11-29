@@ -204,3 +204,50 @@ test_that("planning refuses the dots of an enclosing function", {
     "Method \"m\" \\(fit\\) captures .*\\.\\.\\..*enclosing function"
   )
 })
+
+# S34 --------------------------------------------------------------------------------
+
+test_that("the name after $ or @ and both sides of :: are not variables", {
+  # `x` is a promise that would fail; the fit never reads it.
+  make <- function(x) function(data, context) data$x
+  expect_s3_class(plan_study(one_method(make(stop("unused"))), 1), "bayesim_study_plan")
+  # A field name that matches a variable of the factory does not count.
+  field <- function(x) {
+    force(x)
+    function(data, context) list(v = data$x)
+  }
+  expect_identical(identity_of(field(1)), identity_of(field(2)))
+  slot <- function(x) {
+    force(x)
+    function(data, context) list(v = data@x)
+  }
+  expect_identical(identity_of(slot(1)), identity_of(slot(2)))
+  qualified <- function(stats, median) {
+    force(stats)
+    force(median)
+    function(data, context) list(v = stats::median(data))
+  }
+  expect_identical(identity_of(qualified(1, 2)), identity_of(qualified(3, 4)))
+})
+
+test_that("the field of a replacement is not a variable, its object is", {
+  make <- function(y, fld) {
+    force(y)
+    function(data, context) {
+      y$fld <- 1
+      y
+    }
+  }
+  # `fld` is never forced and never read.
+  expect_identical(transport(make(list(a = 2), stop("unused")))(), list(a = 2, fld = 1))
+  expect_false(identical(identity_of(make(list(a = 2))), identity_of(make(list(a = 3)))))
+})
+
+test_that("argument names and formal names are not variables", {
+  make <- function(arg, ff) {
+    force(arg)
+    force(ff)
+    function(data, context) list(v = list(arg = 1), g = function(ff = 2) ff)
+  }
+  expect_identical(identity_of(make(1, 1)), identity_of(make(2, 2)))
+})

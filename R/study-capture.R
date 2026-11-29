@@ -36,7 +36,11 @@
 # replacement such as `x$a <- 1` reads `x` from the enclosing environment
 # before it makes a local copy, and `x <- x + 1` reads `x` before it
 # assigns it. Copying a binding that the code never reads is safe; missing
-# one is not.
+# one is not. These are not variables: the name after `$` or `@`, both
+# sides of `::` and `:::`, the body of quote(), argument names in a call,
+# and the names of a function's formals (their defaults are code). The
+# names in a formula are variables, because model code looks up the ones
+# that the data lack in the formula's environment.
 
 .capture_limit <- function() {
   getOption("bayesim.capture_limit", 10 * 1024^2)
@@ -455,6 +459,15 @@
       return(assigned)
     }
     if (fn == "quote") {
+      return(assigned)
+    }
+    # The name after `$` or `@` is a field, and both sides of `::` and
+    # `:::` name a package and an export: none of them is a variable.
+    if (fn %in% c("$", "@") && length(parts) == 2L) {
+      walk(parts[[1L]], assigned)
+      return(assigned)
+    }
+    if (fn %in% c("::", ":::")) {
       return(assigned)
     }
     if (!is.symbol(head)) {
