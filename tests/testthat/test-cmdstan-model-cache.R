@@ -26,7 +26,10 @@ test_that("editing a Stan file invalidates the session model cache", {
   expect_length(compiled, 1L)
 
   # Changed contents at the same path must compile the new program.
-  writeLines("parameters { real theta; } model { theta ~ normal(10, 1); }", path)
+  writeLines(
+    "parameters { real theta; } model { theta ~ normal(10, 1); }",
+    path
+  )
   second <- bayesim:::.cmdstan_model(fitter)
   expect_length(compiled, 2L)
   expect_false(identical(first$code, second$code))
@@ -95,7 +98,10 @@ test_that("a first compile leaves force_recompile to the cmdstanr default", {
   # Absent, not FALSE, so options(cmdstanr_force_recompile = TRUE) applies.
   expect_false("force_recompile" %in% names(dots[[1]]))
 
-  writeLines("parameters { real theta; } model { theta ~ normal(10, 1); }", path)
+  writeLines(
+    "parameters { real theta; } model { theta ~ normal(10, 1); }",
+    path
+  )
   bayesim:::.cmdstan_model(fitter)
   expect_length(dots, 2L)
   expect_identical(dots[[2]]$force_recompile, TRUE)
@@ -107,7 +113,10 @@ test_that("inline stan_code is compiled from a written Stan file", {
   calls <- list()
   local_mocked_bindings(
     cmdstan_model = function(stan_file = NULL, ...) {
-      calls[[length(calls) + 1L]] <<- list(stan_file = stan_file, dots = list(...))
+      calls[[length(calls) + 1L]] <<- list(
+        stan_file = stan_file,
+        dots = list(...)
+      )
       list(stan_file = stan_file)
     },
     .package = "cmdstanr"

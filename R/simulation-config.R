@@ -696,10 +696,13 @@ capture_function_signature <- function(fn) {
           !identical(env, emptyenv())
       ) {
         free_vars <- setdiff(
-          all.vars(as.call(c(quote(list), c(
-            list(body(fn)),
-            Filter(function(d) !identical(d, quote(expr =)), as.list(args))
-          )))),
+          all.vars(as.call(c(
+            quote(list),
+            c(
+              list(body(fn)),
+              Filter(function(d) !identical(d, quote(expr = )), as.list(args))
+            )
+          ))),
           names(args)
         )
         captured <- free_vars[vapply(

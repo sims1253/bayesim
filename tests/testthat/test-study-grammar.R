@@ -431,11 +431,13 @@ test_that("user fields named id never overwrite canonical identities (#110)", {
   method <- function() {
     grammar$study_method(
       function(data, context) {
-        list(draws = array(
-          rnorm(40, mean(data)),
-          c(20, 2, 1),
-          dimnames = list(NULL, NULL, "theta")
-        ))
+        list(
+          draws = array(
+            rnorm(40, mean(data)),
+            c(20, 2, 1),
+            dimnames = list(NULL, NULL, "theta")
+          )
+        )
       },
       extract = list(draws = function(fit, data, context) fit$draws),
       settings = list(id = "shared")

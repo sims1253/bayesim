@@ -198,7 +198,10 @@ CmdStanFitter <- function(
     return(entry$model)
   }
   mod <- if (!is.null(entry)) {
-    cmdstanr::cmdstan_model(stan_file = fitter@stan_file, force_recompile = TRUE)
+    cmdstanr::cmdstan_model(
+      stan_file = fitter@stan_file,
+      force_recompile = TRUE
+    )
   } else if (!is.null(fitter@stan_file)) {
     # No force_recompile here, so cmdstanr applies its configured default.
     cmdstanr::cmdstan_model(stan_file = fitter@stan_file)
