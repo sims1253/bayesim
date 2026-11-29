@@ -45,10 +45,11 @@ dataset for a condition and replicate.
 \section{Callbacks}{
 
 Every function of a study (\code{generate}, \code{prepare}, methods, extractors,
-measurements and comparisons) runs on its own random stream and gets
-fresh copies of its inputs. A change that one function makes to an
-environment or another reference object that it was given does not reach
-any other function.
+measurements and comparisons) runs on its own random stream. A function
+cannot see what another function did to its inputs: a change that one
+function makes to an environment, a closure, a data.table or another
+reference object that it was given does not reach any other function, on
+any backend.
 
 A key names one result. The store keeps the first value published under a
 key, and later runs use it instead of calling the function again. A

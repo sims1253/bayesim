@@ -66,14 +66,73 @@
 
 # Call a user function on its own stream. `context$seed` receives the first
 # word of the stream, for functions that pass a seed to other software.
-# Every callback gets fresh copies of its inputs, so what one callback does
-# to an environment, a data.table or another reference object that it was
-# given cannot reach another callback (invariant 5).
+# An input that holds a reference object reaches the callback as a copy, so
+# what one callback does to an environment, a data.table or another
+# reference object cannot reach another callback (invariant 5). Any other
+# input has value semantics and reaches the callback as it is.
 .invoke <- function(stream, fn, ...) {
   seed <- .stream_seed(stream)
-  args <- unserialize(serialize(list(...), NULL))
+  args <- list(...)
+  for (i in seq_along(args)) {
+    if (.holds_reference(args[[i]])) {
+      args[i] <- list(unserialize(serialize(args[[i]], NULL)))
+    }
+  }
   if ("context" %in% names(args)) {
     args$context$seed <- seed[[1L]]
   }
   .with_stream(seed, do.call(fn, args, quote = TRUE))
+}
+
+# Types whose values hold no reference object in themselves. Their
+# attributes are checked separately.
+.plain_types <- c(
+  "NULL", "logical", "integer", "double", "complex", "character", "raw",
+  "symbol", "builtin", "special"
+)
+
+# Whether `x` holds a reference object anywhere: an environment (also inside
+# a closure, a formula, a quosure or an R6 object), an external pointer (a
+# data.table holds one), a weak reference, or any type that is not known to
+# be plain. The walk visits lists, expressions, calls, pairlists, attributes
+# and S4 slots. It stops at the first reference object and never enters one,
+# so it ends on cycles, which only reference objects can make. An atomic
+# vector without attributes takes constant time, and nothing proportional to
+# the size of the data is allocated. When in doubt the answer is TRUE: a
+# needless copy costs time, a missed reference costs correctness.
+.holds_reference <- function(x) {
+  type <- typeof(x)
+  if (type %in% c("list", "expression", "language", "pairlist")) {
+    parts <- if (type %in% c("list", "expression")) x else as.list(x)
+    for (i in seq_along(parts)) {
+      # A missing argument is a symbol, and symbols are plain.
+      if (!is.symbol(parts[[i]]) && .holds_reference(parts[[i]])) {
+        return(TRUE)
+      }
+    }
+  } else if (!type %in% c(.plain_types, "S4")) {
+    return(TRUE)
+  }
+  .attributes_hold_reference(x)
+}
+
+.attributes_hold_reference <- function(x) {
+  if (typeof(x) == "list") {
+    # attributes() would expand compact row names to a vector of all rows.
+    # Row names are integer or character; drop them from a shallow copy.
+    rn <- .row_names_info(x, 0L)
+    if (!is.null(rn)) {
+      if (!typeof(rn) %in% c("integer", "character")) {
+        return(TRUE)
+      }
+      attr(x, "row.names") <- NULL
+    }
+  }
+  attrs <- attributes(x)
+  for (i in seq_along(attrs)) {
+    if (.holds_reference(attrs[[i]])) {
+      return(TRUE)
+    }
+  }
+  FALSE
 }
