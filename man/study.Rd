@@ -42,6 +42,24 @@ Each dataset is identified by the seed, the condition row, the replicate
 number, the value of \code{prepare} and the generator. All methods see the same
 dataset for a condition and replicate.
 }
+\section{Callbacks}{
+
+Every function of a study (\code{generate}, \code{prepare}, methods, extractors,
+measurements and comparisons) runs on its own random stream and gets
+fresh copies of its inputs. A change that one function makes to an
+environment or another reference object that it was given does not reach
+any other function.
+
+A key names one result. The store keeps the first value published under a
+key, and later runs use it instead of calling the function again. A
+function should therefore depend only on its arguments and its random
+stream. A generator that reads the clock, a file or a random state of
+other software is not deterministic: when the store does not keep the
+data (see \code{\link[=with_retention]{with_retention()}}), each fit generates its dataset again, so
+two methods of one dataset can see different data. Keep \code{"data"} for such
+a generator, or change \code{version} when what it reads changes.
+}
+
 \examples{
 s <- study(
   "normal mean",
