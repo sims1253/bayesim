@@ -55,6 +55,12 @@ Post-review hardening of the 2.0.0 engine, metrics, and analysis layer.
   unused in-memory checkpoint store.
 * Adaptive stopping now warns when its evaluation step fails instead of
   passing silently.
+* The config fingerprint now includes the data generator's default
+  arguments, by exact value and type, so generators that differ only in a
+  default no longer share a fingerprint (#102). The fingerprint of every
+  config changes, so a result path written by an earlier version is refused
+  on resume (`resume = "auto"` or `"must"`); start the run in a new
+  `result_path`.
 
 ## Metrics
 
@@ -132,6 +138,15 @@ Post-review hardening of the 2.0.0 engine, metrics, and analysis layer.
   data-dependent default priors from the template data and embeds them in
   the reused binary, silently fitting the whole study with the template's
   priors. Opt back in with `BrmsFitter(allow_default_priors = TRUE)`.
+* The session model cache of `CmdStanFitter()` follows the Stan file's
+  contents: editing the file at the same path, or restoring earlier
+  contents, compiles the program again instead of reusing the old model
+  (#104). Edited `#include` files are not tracked. A first compile leaves
+  `force_recompile` to cmdstanr's configured default.
+* `CmdStanFitter(stan_code = )` now compiles; the code is written to a Stan
+  file first (#106).
+* `LinearRegressionFitter()` accepts formulas from a `fit_grid`
+  list-column instead of failing every task with "invalid formula" (#107).
 
 ## Analysis and reporting
 
@@ -144,6 +159,11 @@ Post-review hardening of the 2.0.0 engine, metrics, and analysis layer.
   with different `n_ranks` (ESS-aware thinning) no longer manufactures
   miscalibration; mixed-support panels warn that the simultaneous band is
   approximate.
+* `plot_rank_ecdf()` drops missing ranks (failed or skipped tasks) and
+  warns with the number it dropped, and errors when no rank is usable
+  (#108). Missing ranks previously entered each panel's sample size, which
+  failed with a size error or, with one usable rank, plotted fabricated
+  ECDF points.
 * The fixed-truth bias MCSE uniformly uses `sd(est - truth) / sqrt(n)`,
   matching the varying-truth `mean_error` measures (Morris, White &
   Crowther 2019, Table 2).
