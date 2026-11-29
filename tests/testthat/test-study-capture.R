@@ -74,6 +74,18 @@ test_that("planning refuses a promise that is not forced and names it and the ca
   expect_s3_class(plan_study(one_method(make_forced(1)), 1), "bayesim_study_plan")
 })
 
+test_that("the refusal of a promise tells the user to force the factory argument", {
+  make <- function(k) function(data, context) list(k = k)
+  fits <- list()
+  for (k in 1:3) fits[[k]] <- make(k)
+  # Forcing at planning would give every fit k = 3.
+  err <- tryCatch(plan_study(one_method(fits[[1]]), 1), error = identity)
+  msg <- cli::ansi_strip(conditionMessage(err))
+  expect_match(msg, "Method \"m\" (fit) captures `k`", fixed = TRUE)
+  expect_match(msg, "reads `k` when the callback first runs", fixed = TRUE)
+  expect_match(msg, "Call `force(k)` in the function that makes the callback.", fixed = TRUE)
+})
+
 test_that("planning takes a promise of a quoted value, as do.call() and callr pass it", {
   make <- function(k) function(data, context) list(k = k)
   # do.call(quote = TRUE) passes each argument as `base::quote(<value>)`.
