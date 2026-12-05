@@ -48,7 +48,13 @@ bayesim_test_tier_core_only <- c(
   "model-grid",
   "parquet-summary",
   "report",
+  "study-acceptance",
+  "study-capture",
   "study-grammar",
+  "study-invoke",
+  "study-keys",
+  "study-properties",
+  "study-store",
   "transport-purrr-mirai"
 )
 
