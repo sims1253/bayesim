@@ -205,7 +205,9 @@
     rn <- if (type == "list") .row_names_info(x, 0L)
     x_attr_src <- x
     if (!is.null(rn)) {
-      attr(x_attr_src, "row.names") <- NULL
+      # Replace compact row.names with a cheap placeholder so attributes()
+      # preserves its original position without expanding it.
+      attr(x_attr_src, "row.names") <- 0L
     }
     attrs <- attributes(x_attr_src)
     if (type %in% c("language", "pairlist") && !is.null(attrs)) {
@@ -216,9 +218,12 @@
       if (is_dt && ".internal.selfref" %in% names(attrs)) {
         attrs[[".internal.selfref"]] <- NULL
       }
+      if (!is.null(rn)) {
+        attrs["row.names"] <- list(NULL)
+      }
       new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
       if (!is.null(rn)) {
-        new_attrs$row.names <- .copy_memo(rn, memo, roots, pending)
+        new_attrs[["row.names"]] <- .copy_memo(rn, memo, roots, pending)
       }
       if (type %in% c("language", "pairlist")) {
         for (nm in names(new_attrs)) {

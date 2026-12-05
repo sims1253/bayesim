@@ -372,3 +372,20 @@ test_that("cycles starting at a data.table preserve alias identity in .invoke() 
   expect_false("b" %in% names(d))
   expect_false("b" %in% names(e$d))
 })
+
+# S57 --------------------------------------------------------------------------------
+
+test_that(".invoke() preserves compact row.names attribute position on a data.frame", {
+  df <- data.frame(a = 1:3)
+  attr(df, "meta") <- "tag"
+  res <- bayesim:::.invoke("t", function(x) {
+    list(
+      attr_names = names(attributes(x)),
+      rn_info = .row_names_info(x, 0L),
+      identical_val = identical(x, df)
+    )
+  }, x = df)
+  expect_identical(res$attr_names, names(attributes(df)))
+  expect_identical(res$rn_info, c(NA_integer_, -3L))
+  expect_true(res$identical_val)
+})
