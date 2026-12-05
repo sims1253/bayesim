@@ -43,10 +43,12 @@ test_that("planning refuses a callback by name, or every path computes the same"
   for (seed in seeds) {
     c <- case(seed)
     p <- plan_case(c)
-    if (!p$ok) {
+    if (c$expect_refuse) {
+      expect_false(p$ok, label = paste("expected refusal of seed", seed))
       expect_match(p$message, refusal, label = paste("refusal of seed", seed))
       next
     }
+    expect_true(p$ok, label = paste("unexpected refusal of seed", seed, ":", p$message))
     local <- c$callback(NULL, NULL)
     captured <- p$cap$fn(NULL, NULL)
     expect_identical(captured, local, label = paste("captured result of seed", seed))
@@ -129,13 +131,31 @@ test_that("a callback cannot change its inputs for the caller or the next callba
     v <- case(seed)$value
     before <- gen_env$gen_probe(v)
     seen <- bayesim:::.invoke("prop", function(a, b) {
-      same <- identical(a, b$inner)
       gen_env$gen_mutate(a)
-      same
+      list(
+        same_addr = identical(rlang::obj_address(a), rlang::obj_address(b$inner)),
+        probe_a = gen_env$gen_probe(a),
+        probe_b = gen_env$gen_probe(b$inner)
+      )
     }, a = v, b = list(inner = v))
-    expect_true(seen, label = paste("alias inside the call for seed", seed))
+    expect_true(seen$same_addr, label = paste("alias address inside the call for seed", seed))
+    expect_identical(seen$probe_b, seen$probe_a, label = paste("alias mutation visibility for seed", seed))
     expect_identical(gen_env$gen_probe(v), before, label = paste("caller's value after the call for seed", seed))
     after <- bayesim:::.invoke("prop", function(a) gen_env$gen_probe(a), a = v)
     expect_identical(after, before, label = paste("next callback's value for seed", seed))
+  }
+  if (requireNamespace("data.table", quietly = TRUE)) {
+    dt <- data.table::data.table(x = 1:3, y = c("a", "b", "c"))
+    before_dt <- gen_env$gen_probe(dt)
+    seen_dt <- bayesim:::.invoke("prop", function(a, b) {
+      data.table::set(a, 1L, "x", 99L)
+      list(
+        same_addr = identical(rlang::obj_address(a), rlang::obj_address(b$inner)),
+        b_x1 = b$inner$x[[1L]]
+      )
+    }, a = dt, b = list(inner = dt))
+    expect_true(seen_dt$same_addr)
+    expect_identical(seen_dt$b_x1, 99L)
+    expect_identical(gen_env$gen_probe(dt), before_dt)
   }
 })

@@ -11,6 +11,12 @@ if (!methods::isClass("PropHolder")) {
                     where = globalenv())
 }
 
+# S3 dispatch trap: hides its elements from as.list(), [[, length() and names().
+registerS3method("as.list", "PropTrap", function(x, ...) list(), envir = globalenv())
+registerS3method("[[", "PropTrap", function(x, i, ...) NULL, envir = globalenv())
+registerS3method("length", "PropTrap", function(x) 0L, envir = globalenv())
+registerS3method("names", "PropTrap", function(x) character(), envir = globalenv())
+
 gen_pick <- function(x) x[[sample.int(length(x), 1L)]]
 
 gen_atomic <- function() {
@@ -33,17 +39,23 @@ gen_atomic <- function() {
   x
 }
 
-# A value of up to `depth` levels of nesting.
-gen_value <- function(depth = 3L) {
-  kinds <- c("atomic", "null", "factor", "frame", "call")
+# A value of up to `depth` levels of nesting. `state$refuse` is set to TRUE
+# whenever a shape that capture must refuse is generated anywhere in the tree.
+gen_value <- function(depth = 3L, state = NULL) {
+  if (is.null(state)) {
+    state <- new.env(parent = emptyenv())
+    state$refuse <- FALSE
+  }
+  kinds <- c("atomic", "null", "factor", "frame", "call", "posixlt")
   if (depth > 0L) {
     kinds <- c(kinds, "list", "pairlist", "formula", "closure", "closure_in_list",
-               "closure_in_attr", "env", "env_cycle", "s4", "expression",
+               "closure_in_attr", "env", "env_cycle", "env_attr", "locked_env",
+               "s3_trap", "s4", "expression",
                "shared_closures", "active_env", "promise_closure", "extptr")
     if (requireNamespace("R6", quietly = TRUE)) kinds <- c(kinds, "r6")
   }
   kind <- gen_pick(kinds)
-  inner <- function() gen_value(depth - 1L)
+  inner <- function() gen_value(depth - 1L, state)
   switch(kind,
     atomic = gen_atomic(),
     null = NULL,
@@ -52,6 +64,7 @@ gen_value <- function(depth = 3L) {
                     levels = c("b", "a", "C")),
     frame = data.frame(x = sample(1:9, 2L), y = c("p", "q")),
     call = gen_pick(list(quote(f(x, y = 2)), quote(a$b), quote(function(u = 1) u))),
+    posixlt = as.POSIXlt("2026-01-01 12:34:56", tz = "UTC"),
     expression = expression(a + 1, "s"),
     list = {
       out <- lapply(seq_len(sample(0:3, 1L)), function(i) inner())
@@ -88,6 +101,23 @@ gen_value <- function(depth = 3L) {
       e$v <- inner()
       e
     },
+    env_attr = {
+      e <- new.env(parent = baseenv())
+      e$v <- inner()
+      attr(e, "tag") <- inner()
+      e
+    },
+    locked_env = {
+      e <- new.env(parent = baseenv())
+      e$locked <- inner()
+      e$open <- 1L
+      lockBinding("locked", e)
+      if (sample(c(TRUE, FALSE), 1L)) {
+        lockEnvironment(e, bindings = FALSE)
+      }
+      e
+    },
+    s3_trap = structure(list(inner = inner()), class = "PropTrap"),
     s4 = methods::new("PropHolder", a = c(1, 2), b = list(inner())),
     # Two closures over one environment.
     shared_closures = local({
@@ -96,15 +126,22 @@ gen_value <- function(depth = 3L) {
     }),
     # Shapes that capture must refuse, by name.
     active_env = {
+      state$refuse <- TRUE
       e <- new.env(parent = baseenv())
       makeActiveBinding("ab", function() 42, e)
       e
     },
-    promise_closure = local({
-      k <- 1
-      (function(z) function() z)(k + 1)
-    }),
-    extptr = structure(1, p = new("externalptr")),
+    promise_closure = {
+      state$refuse <- TRUE
+      local({
+        k <- 1
+        (function(z) function() z)(k + 1)
+      })
+    },
+    extptr = {
+      state$refuse <- TRUE
+      structure(1, p = new("externalptr"))
+    },
     r6 = {
       cls <- R6::R6Class("PropCounter", public = list(v = NULL, get = function() self$v))
       obj <- cls$new()
@@ -146,6 +183,12 @@ gen_probe <- function(x, seen = new.env(parent = emptyenv())) {
     isNamespace(e) || identical(e, globalenv()) || identical(e, baseenv()) ||
       identical(e, emptyenv()) || startsWith(environmentName(e), "package:")
   }
+  attrs <- function(x) {
+    a <- attributes(x)
+    a$.Environment <- NULL
+    if (!length(a)) return("")
+    paste0("@", paste(names(a), vapply(a, gen_probe, "", seen = seen), sep = ":", collapse = ","))
+  }
   if (is.environment(x)) {
     if (shared(x)) {
       return(paste0("env:", environmentName(x)))
@@ -158,21 +201,18 @@ gen_probe <- function(x, seen = new.env(parent = emptyenv())) {
     names <- setdiff(names, c(".__enclos_env__"))
     parts <- vapply(names, function(n) {
       v <- get(n, envir = x)
-      paste0(n, "=", if (is.function(v)) "<fn>" else gen_probe(v, seen))
+      lk <- if (bindingIsLocked(n, x)) "[L]" else ""
+      paste0(n, lk, "=", if (is.function(v)) "<fn>" else gen_probe(v, seen))
     }, "")
-    return(paste0("env{", paste(parts, collapse = ";"), "|", gen_probe(parent.env(x), seen), "}"))
+    elock <- if (environmentIsLocked(x)) "L" else "U"
+    return(paste0("env<", elock, ">{", paste(parts, collapse = ";"), "|",
+                  gen_probe(parent.env(x), seen), "}", attrs(x)))
   }
   if (is.function(x)) {
     if (!length(formals(x))) {
-      return(paste0("fn:", gen_probe(x(), seen)))
+      return(paste0("fn:", gen_probe(x(), seen), attrs(x)))
     }
-    return(paste0("fn/", paste(names(formals(x)), collapse = ",")))
-  }
-  attrs <- function(x) {
-    a <- attributes(x)
-    a$.Environment <- NULL
-    if (!length(a)) return("")
-    paste0("@", paste(names(a), vapply(a, gen_probe, "", seen = seen), sep = ":", collapse = ","))
+    return(paste0("fn/", paste(names(formals(x)), collapse = ","), attrs(x)))
   }
   if (inherits(x, "formula")) {
     env <- environment(x)
@@ -190,10 +230,15 @@ gen_probe <- function(x, seen = new.env(parent = emptyenv())) {
   if (is.language(x)) {
     return(paste0("lang:", paste(deparse(x), collapse = " "), attrs(x)))
   }
-  if (is.list(x) || is.pairlist(x) || is.expression(x)) {
-    items <- as.list(x)
+  if (typeof(x) %in% c("list", "pairlist", "expression")) {
+    raw <- if (is.object(x)) unclass(if (isS4(x)) asS4(x, FALSE) else x) else x
+    items <- if (typeof(x) == "list") raw else as.list.default(raw)
     parts <- vapply(seq_along(items), function(i) {
-      if (is.symbol(items[[i]]) && !nzchar(as.character(items[[i]]))) "<missing>" else gen_probe(items[[i]], seen)
+      if (is.symbol(.subset2(items, i)) && !nzchar(as.character(.subset2(items, i)))) {
+        "<missing>"
+      } else {
+        gen_probe(.subset2(items, i), seen)
+      }
     }, "")
     return(paste0(typeof(x), "[", paste(parts, collapse = ","), "]", attrs(x)))
   }
@@ -201,9 +246,10 @@ gen_probe <- function(x, seen = new.env(parent = emptyenv())) {
 }
 
 # Change, in place, everything in `x` that can be changed in place: every
-# binding of every private environment, by R code, and the attributes of
-# vectors and lists, by data.table::setattr() where data.table is
-# available. Environments that every process has are never touched.
+# binding of every private environment, by R code, data.frame/data.table
+# columns by data.table::set(), and the attributes of vectors and lists, by
+# data.table::setattr() where data.table is available. Environments that
+# every process has are never touched.
 gen_mutate <- function(x, seen = new.env(parent = emptyenv())) {
   shared <- function(e) {
     isNamespace(e) || identical(e, globalenv()) || identical(e, baseenv()) ||
@@ -226,6 +272,7 @@ gen_mutate <- function(x, seen = new.env(parent = emptyenv())) {
         if (!is.function(v)) assign(n, list("mutated"), envir = x)
       }
     }
+    for (a in attributes(x)) gen_mutate(a, seen)
     gen_mutate(parent.env(x), seen)
     return(invisible())
   }
@@ -239,29 +286,38 @@ gen_mutate <- function(x, seen = new.env(parent = emptyenv())) {
   }
   if (isS4(x) && typeof(x) == "S4") {
     for (s in methods::slotNames(x)) gen_mutate(methods::slot(x, s), seen)
-  } else if (is.list(x)) {
-    for (i in seq_along(x)) gen_mutate(x[[i]], seen)
-  } else if (is.pairlist(x)) {
-    items <- as.list(x)
+  } else if (typeof(x) == "list") {
+    raw <- if (is.object(x)) unclass(if (isS4(x)) asS4(x, FALSE) else x) else x
+    for (i in seq_along(raw)) gen_mutate(.subset2(raw, i), seen)
+    if (requireNamespace("data.table", quietly = TRUE) &&
+        is.data.frame(x) && nrow(x) > 0L && ncol(x) > 0L && is.integer(x[[1L]])) {
+      data.table::set(x, 1L, 1L, -999L)
+    }
+  } else if (typeof(x) == "pairlist") {
+    raw <- if (is.object(x)) unclass(if (isS4(x)) asS4(x, FALSE) else x) else x
+    items <- as.list.default(raw)
     for (i in seq_along(items)) {
-      if (!is.symbol(items[[i]])) gen_mutate(items[[i]], seen)
+      if (!is.symbol(.subset2(items, i))) gen_mutate(.subset2(items, i), seen)
     }
   }
   for (a in attributes(x)) gen_mutate(a, seen)
   if (requireNamespace("data.table", quietly = TRUE) &&
-      (is.atomic(x) && length(x) || is.list(x)) && !is.language(x)) {
+      (is.atomic(x) && length(x) || typeof(x) == "list") && !is.language(x)) {
     data.table::setattr(x, "zz_mutated", TRUE)
   }
   invisible()
 }
 
-# Case `seed`: a value and the callback over it. The kinds are explicit:
-# with_seed() otherwise keeps the session's kind, and another test can leave
-# the session on L'Ecuyer-CMRG.
+# Case `seed`: a value, the callback over it, and whether capture must
+# refuse it. The kinds are explicit: with_seed() otherwise keeps the
+# session's kind, and another test can leave the session on L'Ecuyer-CMRG.
 gen_case <- function(seed) {
   withr::with_seed(seed, .rng_kind = "Mersenne-Twister", .rng_normal_kind = "Inversion",
                    .rng_sample_kind = "Rejection", {
-    v <- gen_value()
-    list(seed = seed, value = v, callback = gen_callback(v))
+    state <- new.env(parent = emptyenv())
+    state$refuse <- FALSE
+    v <- gen_value(state = state)
+    list(seed = seed, value = v, callback = gen_callback(v),
+         expect_refuse = isTRUE(state$refuse))
   })
 }
