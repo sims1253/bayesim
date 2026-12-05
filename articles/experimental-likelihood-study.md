@@ -180,9 +180,10 @@ configured_counts
 These are configured combinations, not observed completed fits or
 promises that all historical family/link combinations are supported. The
 counts include Gaussian with every listed link because that is what the
-source filters allow. `plan_study()` validates declarations and artifact
-dependencies. It does not call the generator, validate a backend family,
-prepare a model or sample a prior.
+source filters allow.
+[`plan_study()`](https://sims1253.github.io/bayesim/reference/plan_study.md)
+validates declarations and artifact dependencies. It does not call the
+generator, validate a backend family, prepare a model or sample a prior.
 
 A smaller declaration has a fully specified generator and built-in
 candidate families. It keeps all five source formulas and both null and

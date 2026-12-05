@@ -2,9 +2,9 @@
 
 Describe the experiment with ordinary R functions. The runner supplies
 shared data, deterministic random streams, saved results and comparison
-groups. This experimental interface is sourced explicitly; the supported
-package API still starts with
-[`simulation_config()`](https://sims1253.github.io/bayesim/reference/simulation_config.md).
+groups. The study grammar is part of the package. The
+[`simulation_config()`](https://sims1253.github.io/bayesim/reference/simulation_config.md)
+interface of bayesim 2.0 is still available.
 
 ``` text
 condition × replicate → one dataset → each method
@@ -50,11 +50,11 @@ plan_study(experiment, replicates = 3)
 #> normal-mean
 #> 2 conditions x 3 replicates = 6 datasets
 #> 2 methods; 12 fits
-#>      name needs   stage
-#>  estimate draws per fit
+#>    stage     name needs
+#>  per fit estimate draws
 #> Retain: draws
 #> Discard after use: 
-#> Plan only: no data, models or cache records have been evaluated.
+#> Plan only: no data, models or store records have been evaluated.
 ```
 
 The draws here are independent posterior samples. An MCMC extractor
@@ -67,18 +67,18 @@ run_path <- tempfile("normal-mean-")
 first <- run_study(experiment, replicates = 3, path = run_path)
 first$measurements[, c("condition_id", "replicate", "method_id", "value")]
 #>    condition_id replicate   method_id     value
-#> 1         small         1 regularized 1.1332277
-#> 2         small         1     diffuse 1.2724442
-#> 3         large         1 regularized 0.9444568
-#> 4         large         1     diffuse 0.9634327
-#> 5         small         2 regularized 0.6258363
-#> 6         small         2     diffuse 0.6751752
-#> 7         large         2 regularized 0.8710943
-#> 8         large         2     diffuse 0.8925380
-#> 9         small         3 regularized 0.6224212
-#> 10        small         3     diffuse 0.6804151
-#> 11        large         3 regularized 1.0074941
-#> 12        large         3     diffuse 1.0476324
+#> 1         small         1 regularized 0.8801532
+#> 2         small         1     diffuse 0.9675180
+#> 3         large         1 regularized 1.0113024
+#> 4         large         1     diffuse 1.0222086
+#> 5         small         2 regularized 0.7743189
+#> 6         small         2     diffuse 0.8487240
+#> 7         large         2 regularized 0.8642520
+#> 8         large         2     diffuse 0.8702149
+#> 9         small         3 regularized 0.6596227
+#> 10        small         3     diffuse 0.7002650
+#> 11        large         3 regularized 0.9387135
+#> 12        large         3     diffuse 0.9442619
 ```
 
 Add a 90% interval and two replicates. The original fits stay cached;
@@ -101,10 +101,11 @@ table(later$measurements$measurement)
 #>         20         20
 ```
 
-This reuse requires unchanged scientific dependencies. Cache keys track
-function bodies, settings and explicit versions, but cannot detect
-changed global helpers, package versions or external files. Increment
-the relevant declaration’s `version` when those dependencies change.
+This reuse requires unchanged scientific dependencies. Store keys track
+function bodies, the values and helper functions that they use, settings
+and explicit versions. They cannot detect changed package versions or
+external files. Increment the relevant declaration’s `version` when
+those change.
 
 The case studies test the boundaries of this interface:
 
@@ -114,10 +115,7 @@ The case studies test the boundaries of this interface:
 | [Primed priors](https://sims1253.github.io/bayesim/articles/experimental-primed-priors.md) | Preparation shared across inner replicates and data reused in refits |
 | [Method comparison](https://sims1253.github.io/bayesim/articles/experimental-method-comparison.md) | Direct CmdStan methods, sampler settings and pointwise comparison inputs |
 
-Those vignettes build plans without running their expensive fits. This
-runner is a reference implementation: individual RDS records and
-in-memory result tables still need replacement or validation for a study
-with millions of fits. It also requires exclusive access to a run
-directory. Its purpose is to test whether the study declaration captures
-the scientific decisions before committing to a production execution and
-storage design.
+Those vignettes build plans without running their expensive fits. To run
+a study in parallel, pass `backend = mirai_backend(4)` to
+[`run_study()`](https://sims1253.github.io/bayesim/reference/run_study.md).
+Several R processes can share one store path; each fit runs once.

@@ -18,7 +18,6 @@ generator.
 ``` r
 
 library(bayesim)
-source(system.file("experimental", "study-grammar.R", package = "bayesim"))
 ```
 
 ## Data and truth
@@ -271,13 +270,13 @@ plan_study(method_study, replicates = 10L, seed = 2718L)
 #> gdr2-prior-and-sampler
 #> 2 conditions x 10 replicates = 20 datasets
 #> 3 methods; 60 fits
-#>                   name       needs                           stage
-#>          squared_error data, draws                         per fit
-#>            divergences diagnostics                         per fit
-#>  paired_test_log_score test_scores within dataset, before eviction
+#>                            stage                  name       needs
+#>                          per fit         squared_error data, draws
+#>                          per fit           divergences diagnostics
+#>  within dataset, before eviction paired_test_log_score test_scores
 #> Retain: draws, test_scores, diagnostics
 #> Discard after use: data
-#> Plan only: no data, models or cache records have been evaluated.
+#> Plan only: no data, models or store records have been evaluated.
 ```
 
 This declares 20 generated datasets and 60 method attempts. Attempt
@@ -291,7 +290,7 @@ support later parameter summaries.
 
 method_run <- run_study(
   method_study, replicates = 10L, seed = 2718L,
-  path = "runs/gdr2-method-example", workers = 1L
+  path = "runs/gdr2-method-example"
 )
 assessment <- assess_study(method_run)
 ```

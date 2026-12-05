@@ -88,7 +88,7 @@ weighted priming data</strong>. That last step preserves the
 conditioning used to draw the parameters. Dropping the priming rows
 changes the statistical procedure.</p>
 <div class="sourceCode" id="cb1"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/source.html" class="external-link">source</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/system.file.html" class="external-link">system.file</a></span><span class="op">(</span><span class="st">"experimental"</span>, <span class="st">"study-grammar.R"</span>, package <span class="op">=</span> <span class="st">"bayesim"</span><span class="op">)</span><span class="op">)</span></span></code></pre></div>
+<code class="sourceCode R"><span><span class="kw"><a href="https://rdrr.io/r/base/library.html" class="external-link">library</a></span><span class="op">(</span><span class="va"><a href="https://sims1253.github.io/bayesim/">bayesim</a></span><span class="op">)</span></span></code></pre></div>
 <div class="section level2">
 <h2 id="declare-preparation-and-generation">Declare preparation and generation<a class="anchor" aria-label="anchor" href="#declare-preparation-and-generation"></a>
 </h2>
@@ -186,7 +186,7 @@ program.</p>
 <span>  <span class="fu">posterior</span><span class="fu">::</span><span class="fu"><a href="https://mc-stan.org/posterior/reference/draws_summary.html" class="external-link">summarise_draws</a></span><span class="op">(</span><span class="va">draws</span><span class="op">)</span></span>
 <span><span class="op">}</span></span>
 <span></span>
-<span><span class="va">primed_method</span> <span class="op">&lt;-</span> <span class="fu">study_method</span><span class="op">(</span></span>
+<span><span class="va">primed_method</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/study_method.html">study_method</a></span><span class="op">(</span></span>
 <span>  fit <span class="op">=</span> <span class="va">refit_primed</span>,</span>
 <span>  extract <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span></span>
 <span>    draws <span class="op">=</span> <span class="va">extract_primed_draws</span>,</span>
@@ -262,36 +262,36 @@ discrepancy calculation</a>.</p>
 <span><span class="va">conditions</span><span class="op">$</span><span class="va">m</span> <span class="op">&lt;-</span> <span class="fl">100L</span></span>
 <span><span class="va">conditions</span><span class="op">$</span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">100L</span></span>
 <span></span>
-<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu">study</span><span class="op">(</span></span>
+<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/study.html">study</a></span><span class="op">(</span></span>
 <span>  <span class="st">"weighted-priming-gaussian"</span>,</span>
 <span>  conditions <span class="op">=</span> <span class="va">conditions</span>,</span>
 <span>  prepare <span class="op">=</span> <span class="va">prepare_priming</span>,</span>
 <span>  generate <span class="op">=</span> <span class="va">generate_primed</span>,</span>
 <span>  version <span class="op">=</span> <span class="st">"priming-procedure-1"</span></span>
 <span><span class="op">)</span></span>
-<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu">with_methods</span><span class="op">(</span><span class="va">primed_study</span>, brms <span class="op">=</span> <span class="va">primed_method</span><span class="op">)</span></span>
-<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu">with_measure</span><span class="op">(</span></span>
+<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/with_methods.html">with_methods</a></span><span class="op">(</span><span class="va">primed_study</span>, brms <span class="op">=</span> <span class="va">primed_method</span><span class="op">)</span></span>
+<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/with_measure.html">with_measure</a></span><span class="op">(</span></span>
 <span>  <span class="va">primed_study</span>, <span class="st">"rank"</span>, <span class="va">measure_primed_ranks</span>,</span>
 <span>  needs <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"draws"</span>, <span class="st">"data"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
-<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu">with_comparison</span><span class="op">(</span></span>
+<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/with_comparison.html">with_comparison</a></span><span class="op">(</span></span>
 <span>  <span class="va">primed_study</span>, <span class="st">"mean_normalized_rank"</span>, <span class="va">summarize_primed_ranks</span>,</span>
 <span>  by <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"condition_id"</span>, <span class="st">"method_id"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
-<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu">with_retention</span><span class="op">(</span></span>
+<span><span class="va">primed_study</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/with_retention.html">with_retention</a></span><span class="op">(</span></span>
 <span>  <span class="va">primed_study</span>, artifacts <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"data"</span>, <span class="st">"draws"</span>, <span class="st">"diagnostics"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span>
-<span><span class="fu">plan_study</span><span class="op">(</span><span class="va">primed_study</span>, replicates <span class="op">=</span> <span class="fl">5L</span>, seed <span class="op">=</span> <span class="fl">671126974L</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/plan_study.html">plan_study</a></span><span class="op">(</span><span class="va">primed_study</span>, replicates <span class="op">=</span> <span class="fl">5L</span>, seed <span class="op">=</span> <span class="fl">671126974L</span><span class="op">)</span></span>
 <span><span class="co">#&gt; weighted-priming-gaussian</span></span>
 <span><span class="co">#&gt; 6 conditions x 5 replicates = 30 datasets</span></span>
 <span><span class="co">#&gt; 1 methods; 30 fits</span></span>
 <span><span class="co">#&gt; Prepare once per condition.</span></span>
-<span><span class="co">#&gt;                  name       needs              stage</span></span>
-<span><span class="co">#&gt;                  rank draws, data            per fit</span></span>
-<span><span class="co">#&gt;  mean_normalized_rank             saved measurements</span></span>
+<span><span class="co">#&gt;               stage                 name       needs</span></span>
+<span><span class="co">#&gt;             per fit                 rank draws, data</span></span>
+<span><span class="co">#&gt;  saved measurements mean_normalized_rank            </span></span>
 <span><span class="co">#&gt; Retain: data, draws, diagnostics</span></span>
 <span><span class="co">#&gt; Discard after use: </span></span>
-<span><span class="co">#&gt; Plan only: no data, models or cache records have been evaluated.</span></span></code></pre></div>
+<span><span class="co">#&gt; Plan only: no data, models or store records have been evaluated.</span></span></code></pre></div>
 <p>This plan contains six preparation conditions and thirty generated
 datasets. Each dataset receives one refit. Planning validates the
 declarations without calling brms, preparing data or inspecting a saved
@@ -305,11 +305,11 @@ to establish calibration.</p>
 It runs six preparation fits and thirty refits, so it is excluded from
 vignette builds.</p>
 <div class="sourceCode" id="cb6"><pre class="downlit sourceCode r">
-<code class="sourceCode R"><span><span class="va">primed_run</span> <span class="op">&lt;-</span> <span class="fu">run_study</span><span class="op">(</span></span>
+<code class="sourceCode R"><span><span class="va">primed_run</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/run_study.html">run_study</a></span><span class="op">(</span></span>
 <span>  <span class="va">primed_study</span>, replicates <span class="op">=</span> <span class="fl">5L</span>, seed <span class="op">=</span> <span class="fl">671126974L</span>,</span>
-<span>  path <span class="op">=</span> <span class="st">"primed-priors-run"</span>, workers <span class="op">=</span> <span class="fl">1L</span></span>
+<span>  path <span class="op">=</span> <span class="st">"primed-priors-run"</span></span>
 <span><span class="op">)</span></span>
-<span><span class="va">primed_assessment</span> <span class="op">&lt;-</span> <span class="fu">assess_study</span><span class="op">(</span><span class="va">primed_run</span><span class="op">)</span></span></code></pre></div>
+<span><span class="va">primed_assessment</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/assess_study.html">assess_study</a></span><span class="op">(</span><span class="va">primed_run</span><span class="op">)</span></span></code></pre></div>
 <p>Measurement rows and attempted-fit records are always saved. The
 declared retention also saves truth, the exact priming rows and their
 weights, selected posterior draws, and diagnostics. A later interval or
@@ -317,7 +317,7 @@ rank measurement can use those artifacts in principle; it cannot recover
 an omitted posterior variable. A new predictive measurement usually
 needs a retained native fit or predictive draws and their data. Saving a
 small rank table does not supply either.</p>
-<p><code>assess_study()</code> reruns comparisons of existing
+<p><code><a href="../reference/assess_study.html">assess_study()</a></code> reruns comparisons of existing
 measurement rows. It does not add a new per-fit measure to a saved run.
 Changing the declaration and running it again must not be described as
 artifact reuse until the runner provides an explicit reuse operation. A

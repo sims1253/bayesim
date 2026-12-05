@@ -78,9 +78,9 @@
     
 <p>Describe the experiment with ordinary R functions. The runner
 supplies shared data, deterministic random streams, saved results and
-comparison groups. This experimental interface is sourced explicitly;
-the supported package API still starts with
-<code><a href="../reference/simulation_config.html">simulation_config()</a></code>.</p>
+comparison groups. The study grammar is part of the package. The
+<code><a href="../reference/simulation_config.html">simulation_config()</a></code> interface of bayesim 2.0 is still
+available.</p>
 <pre class="text"><code>condition × replicate → one dataset → each method
                                        ↓
                               extract → measure → compare
@@ -93,7 +93,7 @@ unit variance. Two methods differ only in their normal prior’s scale.
 Their posteriors are analytic, so this vignette needs no sampler.</p>
 <div class="sourceCode" id="cb2"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">normal_method</span> <span class="op">&lt;-</span> <span class="kw">function</span><span class="op">(</span><span class="va">prior_sd</span><span class="op">)</span> <span class="op">{</span></span>
-<span>  <span class="fu">study_method</span><span class="op">(</span></span>
+<span>  <span class="fu"><a href="../reference/study_method.html">study_method</a></span><span class="op">(</span></span>
 <span>    fit <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">data</span>, <span class="va">context</span><span class="op">)</span> <span class="op">{</span></span>
 <span>      <span class="va">precision</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/length.html" class="external-link">length</a></span><span class="op">(</span><span class="va">data</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1</span> <span class="op">/</span> <span class="va">context</span><span class="op">$</span><span class="va">settings</span><span class="op">$</span><span class="va">prior_sd</span><span class="op">^</span><span class="fl">2</span></span>
 <span>      <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>mean <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sum.html" class="external-link">sum</a></span><span class="op">(</span><span class="va">data</span><span class="op">)</span> <span class="op">/</span> <span class="va">precision</span>, sd <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/MathFun.html" class="external-link">sqrt</a></span><span class="op">(</span><span class="fl">1</span> <span class="op">/</span> <span class="va">precision</span><span class="op">)</span><span class="op">)</span></span>
@@ -105,67 +105,67 @@ Their posteriors are analytic, so this vignette needs no sampler.</p>
 <span>  <span class="op">)</span></span>
 <span><span class="op">}</span></span>
 <span></span>
-<span><span class="va">experiment</span> <span class="op">&lt;-</span> <span class="fu">study</span><span class="op">(</span></span>
+<span><span class="va">experiment</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/study.html">study</a></span><span class="op">(</span></span>
 <span>  <span class="st">"normal-mean"</span>,</span>
 <span>  conditions <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>condition_id <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"small"</span>, <span class="st">"large"</span><span class="op">)</span>, n <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">10L</span>, <span class="fl">50L</span><span class="op">)</span><span class="op">)</span>,</span>
 <span>  generate <span class="op">=</span> <span class="kw">function</span><span class="op">(</span><span class="va">condition</span>, <span class="va">context</span><span class="op">)</span> <span class="fu"><a href="https://rdrr.io/r/stats/Normal.html" class="external-link">rnorm</a></span><span class="op">(</span><span class="va">condition</span><span class="op">$</span><span class="va">n</span>, mean <span class="op">=</span> <span class="fl">1</span><span class="op">)</span></span>
 <span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">with_methods</span><span class="op">(</span>regularized <span class="op">=</span> <span class="fu">normal_method</span><span class="op">(</span><span class="fl">1</span><span class="op">)</span>, diffuse <span class="op">=</span> <span class="fu">normal_method</span><span class="op">(</span><span class="fl">10</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">with_measure</span><span class="op">(</span><span class="st">"estimate"</span>, <span class="kw">function</span><span class="op">(</span><span class="va">artifacts</span>, <span class="va">context</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="fu"><a href="../reference/with_methods.html">with_methods</a></span><span class="op">(</span>regularized <span class="op">=</span> <span class="fu">normal_method</span><span class="op">(</span><span class="fl">1</span><span class="op">)</span>, diffuse <span class="op">=</span> <span class="fu">normal_method</span><span class="op">(</span><span class="fl">10</span><span class="op">)</span><span class="op">)</span> <span class="op">|&gt;</span></span>
+<span>  <span class="fu"><a href="../reference/with_measure.html">with_measure</a></span><span class="op">(</span><span class="st">"estimate"</span>, <span class="kw">function</span><span class="op">(</span><span class="va">artifacts</span>, <span class="va">context</span><span class="op">)</span> <span class="op">{</span></span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>target <span class="op">=</span> <span class="st">"mean"</span>, value <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/mean.html" class="external-link">mean</a></span><span class="op">(</span><span class="va">artifacts</span><span class="op">$</span><span class="va">draws</span><span class="op">)</span><span class="op">)</span></span>
 <span>  <span class="op">}</span>, needs <span class="op">=</span> <span class="st">"draws"</span><span class="op">)</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">with_retention</span><span class="op">(</span><span class="st">"draws"</span><span class="op">)</span></span>
+<span>  <span class="fu"><a href="../reference/with_retention.html">with_retention</a></span><span class="op">(</span><span class="st">"draws"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="fu">plan_study</span><span class="op">(</span><span class="va">experiment</span>, replicates <span class="op">=</span> <span class="fl">3</span><span class="op">)</span></span>
+<span><span class="fu"><a href="../reference/plan_study.html">plan_study</a></span><span class="op">(</span><span class="va">experiment</span>, replicates <span class="op">=</span> <span class="fl">3</span><span class="op">)</span></span>
 <span><span class="co">#&gt; normal-mean</span></span>
 <span><span class="co">#&gt; 2 conditions x 3 replicates = 6 datasets</span></span>
 <span><span class="co">#&gt; 2 methods; 12 fits</span></span>
-<span><span class="co">#&gt;      name needs   stage</span></span>
-<span><span class="co">#&gt;  estimate draws per fit</span></span>
+<span><span class="co">#&gt;    stage     name needs</span></span>
+<span><span class="co">#&gt;  per fit estimate draws</span></span>
 <span><span class="co">#&gt; Retain: draws</span></span>
 <span><span class="co">#&gt; Discard after use: </span></span>
-<span><span class="co">#&gt; Plan only: no data, models or cache records have been evaluated.</span></span></code></pre></div>
+<span><span class="co">#&gt; Plan only: no data, models or store records have been evaluated.</span></span></code></pre></div>
 <p>The draws here are independent posterior samples. An MCMC extractor
 should preserve chains and retain any diagnostics needed for later
 selection.</p>
 <div class="sourceCode" id="cb3"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">run_path</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempfile</a></span><span class="op">(</span><span class="st">"normal-mean-"</span><span class="op">)</span></span>
-<span><span class="va">first</span> <span class="op">&lt;-</span> <span class="fu">run_study</span><span class="op">(</span><span class="va">experiment</span>, replicates <span class="op">=</span> <span class="fl">3</span>, path <span class="op">=</span> <span class="va">run_path</span><span class="op">)</span></span>
+<span><span class="va">first</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/run_study.html">run_study</a></span><span class="op">(</span><span class="va">experiment</span>, replicates <span class="op">=</span> <span class="fl">3</span>, path <span class="op">=</span> <span class="va">run_path</span><span class="op">)</span></span>
 <span><span class="va">first</span><span class="op">$</span><span class="va">measurements</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"condition_id"</span>, <span class="st">"replicate"</span>, <span class="st">"method_id"</span>, <span class="st">"value"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt;    condition_id replicate   method_id     value</span></span>
-<span><span class="co">#&gt; 1         small         1 regularized 1.1332277</span></span>
-<span><span class="co">#&gt; 2         small         1     diffuse 1.2724442</span></span>
-<span><span class="co">#&gt; 3         large         1 regularized 0.9444568</span></span>
-<span><span class="co">#&gt; 4         large         1     diffuse 0.9634327</span></span>
-<span><span class="co">#&gt; 5         small         2 regularized 0.6258363</span></span>
-<span><span class="co">#&gt; 6         small         2     diffuse 0.6751752</span></span>
-<span><span class="co">#&gt; 7         large         2 regularized 0.8710943</span></span>
-<span><span class="co">#&gt; 8         large         2     diffuse 0.8925380</span></span>
-<span><span class="co">#&gt; 9         small         3 regularized 0.6224212</span></span>
-<span><span class="co">#&gt; 10        small         3     diffuse 0.6804151</span></span>
-<span><span class="co">#&gt; 11        large         3 regularized 1.0074941</span></span>
-<span><span class="co">#&gt; 12        large         3     diffuse 1.0476324</span></span></code></pre></div>
+<span><span class="co">#&gt; 1         small         1 regularized 0.8801532</span></span>
+<span><span class="co">#&gt; 2         small         1     diffuse 0.9675180</span></span>
+<span><span class="co">#&gt; 3         large         1 regularized 1.0113024</span></span>
+<span><span class="co">#&gt; 4         large         1     diffuse 1.0222086</span></span>
+<span><span class="co">#&gt; 5         small         2 regularized 0.7743189</span></span>
+<span><span class="co">#&gt; 6         small         2     diffuse 0.8487240</span></span>
+<span><span class="co">#&gt; 7         large         2 regularized 0.8642520</span></span>
+<span><span class="co">#&gt; 8         large         2     diffuse 0.8702149</span></span>
+<span><span class="co">#&gt; 9         small         3 regularized 0.6596227</span></span>
+<span><span class="co">#&gt; 10        small         3     diffuse 0.7002650</span></span>
+<span><span class="co">#&gt; 11        large         3 regularized 0.9387135</span></span>
+<span><span class="co">#&gt; 12        large         3     diffuse 0.9442619</span></span></code></pre></div>
 <p>Add a 90% interval and two replicates. The original fits stay cached;
 the new measurement uses their saved draws. New replicates get new
 datasets and fits.</p>
 <div class="sourceCode" id="cb4"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="va">extended</span> <span class="op">&lt;-</span> <span class="va">experiment</span> <span class="op">|&gt;</span></span>
-<span>  <span class="fu">with_measure</span><span class="op">(</span><span class="st">"interval90"</span>, <span class="kw">function</span><span class="op">(</span><span class="va">artifacts</span>, <span class="va">context</span><span class="op">)</span> <span class="op">{</span></span>
+<span>  <span class="fu"><a href="../reference/with_measure.html">with_measure</a></span><span class="op">(</span><span class="st">"interval90"</span>, <span class="kw">function</span><span class="op">(</span><span class="va">artifacts</span>, <span class="va">context</span><span class="op">)</span> <span class="op">{</span></span>
 <span>    <span class="va">interval</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/stats/quantile.html" class="external-link">quantile</a></span><span class="op">(</span><span class="va">artifacts</span><span class="op">$</span><span class="va">draws</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.05</span>, <span class="fl">0.95</span><span class="op">)</span><span class="op">)</span></span>
 <span>    <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>target <span class="op">=</span> <span class="st">"mean"</span>, lower <span class="op">=</span> <span class="va">interval</span><span class="op">[[</span><span class="fl">1</span><span class="op">]</span><span class="op">]</span>, upper <span class="op">=</span> <span class="va">interval</span><span class="op">[[</span><span class="fl">2</span><span class="op">]</span><span class="op">]</span><span class="op">)</span></span>
 <span>  <span class="op">}</span>, needs <span class="op">=</span> <span class="st">"draws"</span><span class="op">)</span></span>
 <span></span>
-<span><span class="va">later</span> <span class="op">&lt;-</span> <span class="fu">run_study</span><span class="op">(</span><span class="va">extended</span>, replicates <span class="op">=</span> <span class="fl">5</span>, path <span class="op">=</span> <span class="va">run_path</span><span class="op">)</span></span>
+<span><span class="va">later</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/run_study.html">run_study</a></span><span class="op">(</span><span class="va">extended</span>, replicates <span class="op">=</span> <span class="fl">5</span>, path <span class="op">=</span> <span class="va">run_path</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/stopifnot.html" class="external-link">stopifnot</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/identical.html" class="external-link">identical</a></span><span class="op">(</span><span class="va">first</span><span class="op">$</span><span class="va">attempts</span>, <span class="va">later</span><span class="op">$</span><span class="va">attempts</span><span class="op">[</span><span class="va">later</span><span class="op">$</span><span class="va">attempts</span><span class="op">$</span><span class="va">replicate</span> <span class="op">&lt;=</span> <span class="fl">3</span>, <span class="op">]</span><span class="op">)</span><span class="op">)</span></span>
 <span><span class="fu"><a href="https://rdrr.io/r/base/table.html" class="external-link">table</a></span><span class="op">(</span><span class="va">later</span><span class="op">$</span><span class="va">measurements</span><span class="op">$</span><span class="va">measurement</span><span class="op">)</span></span>
 <span><span class="co">#&gt; </span></span>
 <span><span class="co">#&gt;   estimate interval90 </span></span>
 <span><span class="co">#&gt;         20         20</span></span></code></pre></div>
-<p>This reuse requires unchanged scientific dependencies. Cache keys
-track function bodies, settings and explicit versions, but cannot detect
-changed global helpers, package versions or external files. Increment
-the relevant declaration’s <code>version</code> when those dependencies
-change.</p>
+<p>This reuse requires unchanged scientific dependencies. Store keys
+track function bodies, the values and helper functions that they use,
+settings and explicit versions. They cannot detect changed package
+versions or external files. Increment the relevant declaration’s
+<code>version</code> when those change.</p>
 <p>The case studies test the boundaries of this interface:</p>
 <table class="table">
 <colgroup>
@@ -196,13 +196,10 @@ inputs</td>
 </tr>
 </tbody>
 </table>
-<p>Those vignettes build plans without running their expensive fits.
-This runner is a reference implementation: individual RDS records and
-in-memory result tables still need replacement or validation for a study
-with millions of fits. It also requires exclusive access to a run
-directory. Its purpose is to test whether the study declaration captures
-the scientific decisions before committing to a production execution and
-storage design.</p>
+<p>Those vignettes build plans without running their expensive fits. To
+run a study in parallel, pass <code>backend = mirai_backend(4)</code> to
+<code><a href="../reference/run_study.html">run_study()</a></code>. Several R processes can share one store path;
+each fit runs once.</p>
   </main>
 </div>
 

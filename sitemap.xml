@@ -46,6 +46,7 @@
 <url><loc>https://sims1253.github.io/bayesim/reference/apply_fit_retention.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/apply_task_retention.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/as_run_policy_spec.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/assess_study.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/bayesim-errors.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/bayesim-package.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/bayesim_checkpoint_error.html</loc></url>
@@ -60,10 +61,13 @@
 <url><loc>https://sims1253.github.io/bayesim/reference/brms_model.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/checkpoint-constants.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/checkpoint.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/compare_paired.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/compute_metric.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/config_fingerprint.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/conjugate_lm.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/contracts.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/estimate_size.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/evaluate_replicate.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/externalize_artifact.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/extract_draws.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/failed_tasks.html</loc></url>
@@ -98,6 +102,7 @@
 <url><loc>https://sims1253.github.io/bayesim/reference/new_study_spec.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/normalize_outcome_shard_refs.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/performance_measures.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/plan_study.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/plot_coverage.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/plot_metric.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/plot_rank_ecdf.html</loc></url>
@@ -106,6 +111,7 @@
 <url><loc>https://sims1253.github.io/bayesim/reference/predict_epred.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/predict_fit.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/preflight.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/prior_draws.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/prior_draws_generator.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/prior_predictive_generator.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/prune_checkpoints.html</loc></url>
@@ -124,8 +130,14 @@
 <url><loc>https://sims1253.github.io/bayesim/reference/retention_for_task_result.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/run-store-internals.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/run_simulation.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/run_study.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/sbc_ranks.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/simulation_config.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/study-backends.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/study-measures.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/study.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/study_method.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/summarise_study.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/summarize_simulation.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/task_outcomes_from_dataframe.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/validate_checkpoint_fingerprint.html</loc></url>
@@ -136,6 +148,10 @@
 <url><loc>https://sims1253.github.io/bayesim/reference/validate_metric_output.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/validate_resolved_retention_spec.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/validate_simulation_config.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/with_comparison.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/with_measure.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/with_methods.html</loc></url>
+<url><loc>https://sims1253.github.io/bayesim/reference/with_retention.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/write_checkpoint.html</loc></url>
 <url><loc>https://sims1253.github.io/bayesim/reference/write_redundant_shard.html</loc></url>
 </urlset>

@@ -18,7 +18,7 @@ procedure.
 
 ``` r
 
-source(system.file("experimental", "study-grammar.R", package = "bayesim"))
+library(bayesim)
 ```
 
 ## Declare preparation and generation
@@ -226,12 +226,12 @@ plan_study(primed_study, replicates = 5L, seed = 671126974L)
 #> 6 conditions x 5 replicates = 30 datasets
 #> 1 methods; 30 fits
 #> Prepare once per condition.
-#>                  name       needs              stage
-#>                  rank draws, data            per fit
-#>  mean_normalized_rank             saved measurements
+#>               stage                 name       needs
+#>             per fit                 rank draws, data
+#>  saved measurements mean_normalized_rank            
 #> Retain: data, draws, diagnostics
 #> Discard after use: 
-#> Plan only: no data, models or cache records have been evaluated.
+#> Plan only: no data, models or store records have been evaluated.
 ```
 
 This plan contains six preparation conditions and thirty generated
@@ -250,7 +250,7 @@ vignette builds.
 
 primed_run <- run_study(
   primed_study, replicates = 5L, seed = 671126974L,
-  path = "primed-priors-run", workers = 1L
+  path = "primed-priors-run"
 )
 primed_assessment <- assess_study(primed_run)
 ```
@@ -263,14 +263,15 @@ an omitted posterior variable. A new predictive measurement usually
 needs a retained native fit or predictive draws and their data. Saving a
 small rank table does not supply either.
 
-`assess_study()` reruns comparisons of existing measurement rows. It
-does not add a new per-fit measure to a saved run. Changing the
-declaration and running it again must not be described as artifact reuse
-until the runner provides an explicit reuse operation. A declared new
-measure must state its artifact needs, and a reuse operation must reject
-missing retained artifacts. Retaining `fit` would retain the refit. The
-durable run stores each condition’s preparation separately so its
-priming data and generating fit can be reused during execution.
+[`assess_study()`](https://sims1253.github.io/bayesim/reference/assess_study.md)
+reruns comparisons of existing measurement rows. It does not add a new
+per-fit measure to a saved run. Changing the declaration and running it
+again must not be described as artifact reuse until the runner provides
+an explicit reuse operation. A declared new measure must state its
+artifact needs, and a reuse operation must reject missing retained
+artifacts. Retaining `fit` would retain the refit. The durable run
+stores each condition’s preparation separately so its priming data and
+generating fit can be reused during execution.
 
 The source also contains bodyfat resampling, Gamma response bounds,
 latent variable masking and hand-written Stan quantities. Those remain

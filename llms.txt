@@ -96,6 +96,47 @@ tracker](https://github.com/sims1253/bayesim/issues).
 
 # Package index
 
+## Study grammar
+
+Composable study specification, planning, execution, and summarization
+
+- [`study()`](https://sims1253.github.io/bayesim/reference/study.md) :
+  Declare a simulation study
+- [`study_method()`](https://sims1253.github.io/bayesim/reference/study_method.md)
+  : Declare a study method
+- [`with_methods()`](https://sims1253.github.io/bayesim/reference/with_methods.md)
+  : Add methods to a study
+- [`with_measure()`](https://sims1253.github.io/bayesim/reference/with_measure.md)
+  : Add a measurement to a study
+- [`with_comparison()`](https://sims1253.github.io/bayesim/reference/with_comparison.md)
+  : Add a comparison to a study
+- [`with_retention()`](https://sims1253.github.io/bayesim/reference/with_retention.md)
+  : Keep artifacts after a fit
+- [`plan_study()`](https://sims1253.github.io/bayesim/reference/plan_study.md)
+  : Check a study and describe the work
+- [`run_study()`](https://sims1253.github.io/bayesim/reference/run_study.md)
+  : Run a study
+- [`evaluate_replicate()`](https://sims1253.github.io/bayesim/reference/evaluate_replicate.md)
+  : Run one dataset of a study
+- [`summarise_study()`](https://sims1253.github.io/bayesim/reference/summarise_study.md)
+  : Summarise study results with Monte Carlo standard errors
+- [`assess_study()`](https://sims1253.github.io/bayesim/reference/assess_study.md)
+  : Apply an analysis policy to a study run
+- [`compare_paired()`](https://sims1253.github.io/bayesim/reference/compare_paired.md)
+  : Paired difference between methods
+- [`prior_draws()`](https://sims1253.github.io/bayesim/reference/prior_draws.md)
+  : Generate data from parameters drawn from a prior
+- [`conjugate_lm()`](https://sims1253.github.io/bayesim/reference/conjugate_lm.md)
+  : A conjugate normal linear model
+- [`measure_coverage()`](https://sims1253.github.io/bayesim/reference/study-measures.md)
+  [`measure_bias()`](https://sims1253.github.io/bayesim/reference/study-measures.md)
+  [`measure_rmse()`](https://sims1253.github.io/bayesim/reference/study-measures.md)
+  [`measure_sbc_rank()`](https://sims1253.github.io/bayesim/reference/study-measures.md)
+  : Built-in measurements
+- [`sequential_backend()`](https://sims1253.github.io/bayesim/reference/study-backends.md)
+  [`mirai_backend()`](https://sims1253.github.io/bayesim/reference/study-backends.md)
+  : Study backends
+
 ## Design and run studies
 
 Configure and execute simulation studies
