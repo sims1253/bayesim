@@ -655,9 +655,15 @@ capture_function_signature <- function(fn) {
       }
 
       args <- formals(fn)
-      body_hash <- digest::digest(capture.output(print(canonicalize_s7(
-        body(fn)
-      ))))
+      bdy <- body(fn)
+      body_hash <- if (needs_canonicalization(bdy)) {
+        digest::digest(
+          canonicalize_s7(bdy, strip_srcref = TRUE),
+          algo = "xxhash64"
+        )
+      } else {
+        digest::digest(capture.output(print(bdy)))
+      }
 
       # Hash the default expressions as well (#102): two generators that
       # differ only in a default argument generate different data but used
@@ -725,14 +731,39 @@ capture_function_signature <- function(fn) {
           inherits = FALSE
         )]
         if (length(captured) > 0) {
+          active_map <- rlang::env_binding_are_active(env, captured)
+          lazy_map <- rlang::env_binding_are_lazy(env, captured)
           hashes <- vapply(
             captured,
             function(name) {
               tryCatch(
-                digest::digest(
-                  canonicalize_s7(get(name, envir = env)),
-                  algo = "xxhash64"
-                ),
+                {
+                  if (isTRUE(active_map[[name]])) {
+                    digest::digest(
+                      canonicalize_s7(
+                        activeBindingFunction(name, env),
+                        strip_srcref = TRUE
+                      ),
+                      algo = "xxhash64"
+                    )
+                  } else if (isTRUE(lazy_map[[name]])) {
+                    # Isolate the single unevaluated promise without forcing it.
+                    c_env <- rlang::env_clone(env, parent = emptyenv())
+                    attributes(c_env) <- NULL
+                    other <- setdiff(ls(c_env, all.names = TRUE), name)
+                    if (length(other) > 0L) {
+                      rm(list = other, envir = c_env)
+                    }
+                    digest::digest(c_env, algo = "xxhash64")
+                  } else {
+                    digest::digest(
+                      canonicalize_s7(
+                        get(name, envir = env, inherits = FALSE)
+                      ),
+                      algo = "xxhash64"
+                    )
+                  }
+                },
                 error = function(e) NA_character_
               )
             },
@@ -1042,6 +1073,10 @@ canonicalize_env_build <- function(
   }
   has_lazy <- any(lazy)
 
+  # Note: unevaluated promises (delayedAssign) are preserved via env_clone()
+  # without forcing them. R provides no public API to inspect or rewrite an
+  # unforced promise's evaluation environment, so an unforced promise whose own
+  # evaluation environment captures an S7 object remains S7-version-dependent.
   out_env <- if (has_lazy) {
     cloned <- rlang::env_clone(x, parent = emptyenv())
     attributes(cloned) <- NULL
@@ -1054,12 +1089,16 @@ canonicalize_env_build <- function(
 
   par <- parent.env(x)
   new_par <- if (is_user_env(par)) {
-    if (!is.null(find_seen_env(par, seen)) || needs_canonicalization(par)) {
+    if (
+      !is.null(find_seen_env(par, seen)) ||
+        strip_srcref ||
+        needs_canonicalization(par)
+    ) {
       canonicalize_s7_build(
         par,
         seen,
         strip_srcref = strip_srcref,
-        plain_s7_state = plain_s7_state
+        plain_s7_state = FALSE
       )
     } else {
       par
@@ -1111,7 +1150,7 @@ canonicalize_env_build <- function(
         strip_srcref = strip_srcref,
         plain_s7_state = plain_s7_state
       )
-      if (!has_lazy || !identical(new_val, val)) {
+      if (!has_lazy || !identical(new_val, val, ignore.srcref = FALSE)) {
         assign(nm, new_val, envir = out_env)
       }
     }
@@ -1143,6 +1182,14 @@ canonicalize_env_build <- function(
       attributes(out_env) <- new_attrs
     }
   }
+  for (nm in nms) {
+    if (bindingIsLocked(nm, x)) {
+      lockBinding(nm, out_env)
+    }
+  }
+  if (environmentIsLocked(x)) {
+    lockEnvironment(out_env)
+  }
   out_env
 }
 
@@ -1162,13 +1209,79 @@ canonicalize_s7_build <- function(
   }
   if (S7::S7_inherits(x)) {
     if (is.environment(x)) {
+      if (plain_s7_state) {
+        addr <- rlang::obj_address(x)
+        if (exists(addr, envir = seen, inherits = FALSE)) {
+          return(list("__bayesim_s7_cycle__" = TRUE))
+        }
+        assign(addr, TRUE, envir = seen)
+        nms <- sort(ls(x, all.names = TRUE), method = "radix")
+        active <- if (length(nms) > 0L) {
+          rlang::env_binding_are_active(x, nms)
+        } else {
+          logical(0)
+        }
+        lazy <- if (length(nms) > 0L) {
+          rlang::env_binding_are_lazy(x, nms)
+        } else {
+          logical(0)
+        }
+        bindings <- list()
+        for (i in seq_along(nms)) {
+          nm <- nms[[i]]
+          if (lazy[[i]]) {
+            bindings[[nm]] <- list("__bayesim_lazy_binding__" = TRUE)
+          } else if (active[[i]]) {
+            bindings[[nm]] <- list("__bayesim_active_binding__" = TRUE)
+          } else {
+            val <- tryCatch(
+              {
+                if (
+                  identical(
+                    get(nm, envir = x, inherits = FALSE),
+                    quote(expr = )
+                  )
+                ) {
+                  MISSING_BINDING_SENTINEL
+                } else {
+                  get(nm, envir = x, inherits = FALSE)
+                }
+              },
+              error = function(e) MISSING_BINDING_SENTINEL
+            )
+            bindings[[nm]] <- if (identical(val, MISSING_BINDING_SENTINEL)) {
+              list("__bayesim_missing_binding__" = TRUE)
+            } else {
+              canonicalize_s7_build(
+                val,
+                seen,
+                strip_srcref = strip_srcref,
+                plain_s7_state = TRUE
+              )
+            }
+          }
+        }
+        state <- s7_object_state(x)
+        return(list(
+          "__bayesim_s7_object__" = TRUE,
+          class = class(x)[1],
+          properties = lapply(
+            state,
+            canonicalize_s7_build,
+            seen = seen,
+            strip_srcref = strip_srcref,
+            plain_s7_state = TRUE
+          ),
+          bindings = bindings
+        ))
+      }
       return(canonicalize_env_build(
         x,
         seen,
         include_attrs = FALSE,
         s7_env = TRUE,
         strip_srcref = strip_srcref,
-        plain_s7_state = plain_s7_state
+        plain_s7_state = FALSE
       ))
     }
     state <- s7_object_state(x)
@@ -1195,7 +1308,7 @@ canonicalize_s7_build <- function(
       )
     }
     if (plain_s7_state) {
-      return(res)
+      return(c(list("__bayesim_s7_object__" = TRUE), res))
     }
     return(structure(res, class = "bayesim_s7_state"))
   }
@@ -1207,7 +1320,7 @@ canonicalize_s7_build <- function(
     if (!is.null(existing)) {
       return(existing)
     }
-    if (!needs_canonicalization(x)) {
+    if (!strip_srcref && !needs_canonicalization(x)) {
       return(x)
     }
     return(canonicalize_env_build(
@@ -1241,13 +1354,14 @@ canonicalize_s7_build <- function(
     )
     env <- environment(x)
     new_env <- if (
-      is_user_env(env) && (needs_can || !is.null(find_seen_env(env, seen)))
+      is_user_env(env) &&
+        (needs_can || strip_srcref || !is.null(find_seen_env(env, seen)))
     ) {
       canonicalize_s7_build(
         env,
         seen,
         strip_srcref = strip_srcref,
-        plain_s7_state = plain_s7_state
+        plain_s7_state = FALSE
       )
     } else {
       env
@@ -1259,10 +1373,10 @@ canonicalize_s7_build <- function(
       strip_srcref = strip_srcref,
       plain_s7_state = plain_s7_state
     )
-    if (!identical(new_fmls, formals(x))) {
+    if (!identical(new_fmls, formals(x), ignore.srcref = FALSE)) {
       formals(out) <- new_fmls
     }
-    if (!identical(new_bdy, body(x))) {
+    if (!identical(new_bdy, body(x), ignore.srcref = FALSE)) {
       body(out) <- new_bdy
     }
     environment(out) <- new_env
@@ -1306,7 +1420,7 @@ canonicalize_s7_build <- function(
           strip_srcref = strip_srcref,
           plain_s7_state = plain_s7_state
         )
-        if (!identical(new_el, el)) {
+        if (!identical(new_el, el, ignore.srcref = FALSE)) {
           out[i] <- list(new_el)
         }
       }
@@ -1363,7 +1477,7 @@ canonicalize_s7_build <- function(
           strip_srcref = strip_srcref,
           plain_s7_state = plain_s7_state
         )
-        if (!identical(new_el, el)) {
+        if (!identical(new_el, el, ignore.srcref = FALSE)) {
           out[i] <- list(new_el)
         }
       }

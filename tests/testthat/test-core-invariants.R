@@ -1209,4 +1209,168 @@ test_that("nested S7 objects in fitter and metric properties serialize cleanly t
   ))
   expect_false(identical(config_fingerprint(cfg1), config_fingerprint(cfg2)))
   expect_false(identical(config_fingerprint(cfg1), config_fingerprint(cfg3)))
+
+  # S18: nested S7 object must not collide with an ordinary list of the same shape
+  cfg_plain_list <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = NestedFitter(
+      n_draws = 10L,
+      extra = list(class = "NestedOpt", properties = list(alpha = 0.5))
+    ),
+    metrics = list(NestedMetric(extra = NestedOpt(alpha = 0.1))),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  expect_false(identical(
+    config_fingerprint(cfg1),
+    config_fingerprint(cfg_plain_list)
+  ))
+})
+
+test_that("direct active and delayed closure bindings are fingerprinted without invoking them (S14)", {
+  cnt <- 0L
+  make_gen <- function(k) {
+    e <- new.env(parent = globalenv())
+    makeActiveBinding(
+      "act_v",
+      function() {
+        cnt <<- cnt + 1L
+        k
+      },
+      e
+    )
+    delayedAssign(
+      "lazy_v",
+      {
+        cnt <<- cnt + 1L
+        k + 10L
+      },
+      assign.env = e
+    )
+    fn <- function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + act_v + lazy_v),
+        response = "y"
+      )
+    }
+    environment(fn) <- e
+    fn
+  }
+
+  g1 <- make_gen(1L)
+  g2 <- make_gen(2L)
+  sig1 <- bayesim:::capture_function_signature(g1)
+  sig2 <- bayesim:::capture_function_signature(g2)
+  expect_identical(cnt, 0L)
+  expect_false(identical(sig1$closure_hash, sig2$closure_hash))
+})
+
+test_that("source-only edits inside formals list or env helpers do not change defaults_hash (S16)", {
+  parse_fn <- function(src) {
+    eval(parse(text = src, keep.source = TRUE), envir = globalenv())
+  }
+  h1 <- parse_fn("function(x) x + 1")
+  h2 <- parse_fn("\n\nfunction(x) x + 1")
+  e1 <- new.env(parent = emptyenv())
+  e1$h <- h1
+  e2 <- new.env(parent = emptyenv())
+  e2$h <- h2
+
+  g1 <- function(data_spec, task_ctx, f = NULL, helpers = NULL) {
+    list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+  }
+  g2 <- function(data_spec, task_ctx, f = NULL, helpers = NULL) {
+    list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+  }
+  formals(g1)$f <- LinearRegressionFitter(n_draws = 10L)
+  formals(g2)$f <- LinearRegressionFitter(n_draws = 10L)
+  formals(g1)$helpers <- list(helper = h1, env = e1)
+  formals(g2)$helpers <- list(helper = h2, env = e2)
+
+  expect_identical(
+    bayesim:::capture_function_signature(g1)$defaults_hash,
+    bayesim:::capture_function_signature(g2)$defaults_hash
+  )
+})
+
+test_that("canonicalized environments preserve binding locks (S20)", {
+  make_gen <- function(lock_it) {
+    box <- new.env(parent = emptyenv())
+    box$s7 <- LinearRegressionFitter(n_draws = 10L)
+    delayedAssign("p", 1L, assign.env = box)
+    if (lock_it) {
+      lockBinding("s7", box)
+    }
+    force(box)
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n)),
+        response = "y",
+        locked = bindingIsLocked("s7", box)
+      )
+    }
+  }
+
+  expect_false(identical(
+    bayesim:::capture_function_signature(make_gen(TRUE))$closure_hash,
+    bayesim:::capture_function_signature(make_gen(FALSE))$closure_hash
+  ))
+})
+
+test_that("S7 environments embedded in body or fitter properties hash and serialize cleanly (S17, S19)", {
+  skip_if(
+    utils::packageVersion("S7") < "1.0.0",
+    "S7::class_environment inheritance requires S7 >= 1.0.0"
+  )
+
+  BoxEnv <- S7::new_class(
+    "BoxEnv",
+    parent = S7::class_environment,
+    properties = list(tag = S7::class_character)
+  )
+  b1 <- BoxEnv(new.env(parent = emptyenv()), tag = "x")
+  b2 <- BoxEnv(new.env(parent = emptyenv()), tag = "y")
+
+  gb1 <- function(data_spec, task_ctx) NULL
+  gb2 <- function(data_spec, task_ctx) NULL
+  body(gb1) <- call("prop", b1, "tag")
+  body(gb2) <- call("prop", b2, "tag")
+  expect_false(identical(
+    bayesim:::capture_function_signature(gb1)$body_hash,
+    bayesim:::capture_function_signature(gb2)$body_hash
+  ))
+
+  EnvFitter <- S7::new_class(
+    "EnvFitter",
+    parent = LinearRegressionFitter,
+    properties = list(extra = S7::class_any)
+  )
+  gen <- function(data_spec, task_ctx) {
+    list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+  }
+  cfg1 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b1),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  cfg2 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b2),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  expect_no_error(jsonlite::toJSON(
+    bayesim:::as_config_spec(cfg1),
+    auto_unbox = TRUE,
+    digits = NA,
+    null = "null"
+  ))
+  expect_false(identical(config_fingerprint(cfg1), config_fingerprint(cfg2)))
 })
