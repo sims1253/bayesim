@@ -151,7 +151,7 @@
   if (type %in% c("list", "expression", "language", "pairlist")) {
     parts <- .capture_parts(x, state, path)
     x <- parts$value
-    data <- list(names(x), parts$stable)
+    data <- list(parts$keys, parts$stable)
   } else {
     data <- x
     if (type == "S4") {
@@ -164,21 +164,36 @@
   .cap(attrs$value, list("data", type, isS4(x), data, attrs$stable))
 }
 
+# Strip S4 bit and attributes on a shallow copy so structural access cannot
+# dispatch S3/S4 methods. Pairlist and call tags live outside attributes and
+# stay intact.
+.raw_container <- function(x) {
+  if (isS4(x)) {
+    x <- asS4(x, FALSE)
+  }
+  if (!is.null(attributes(x))) {
+    attributes(x) <- NULL
+  }
+  x
+}
+
 # The parts of a list, expression, call or pairlist. Missing entries (the
 # empty symbol) and symbols stay as they are. The value is rebuilt only when
 # a part changed, with the type, the names and the attributes of `x`.
 .capture_parts <- function(x, state, path) {
-  parts <- as.list(x)
-  keys <- names(parts)
+  type <- typeof(x)
+  raw <- .raw_container(x)
+  parts <- if (type == "list") raw else as.list.default(raw)
+  keys <- if (type %in% c("language", "pairlist")) names(parts) else attr(x, "names", exact = TRUE)
   stable <- vector("list", length(parts))
   changed <- FALSE
   for (i in seq_along(parts)) {
-    if (is.symbol(parts[[i]])) {
-      stable[i] <- list(list("symbol", as.character(parts[[i]])))
+    if (is.symbol(.subset2(parts, i))) {
+      stable[i] <- list(list("symbol", as.character(.subset2(parts, i))))
       next
     }
     key <- if (!is.null(keys) && nzchar(keys[[i]])) keys[[i]] else paste0("[[", i, "]]")
-    old <- parts[[i]]
+    old <- .subset2(parts, i)
     new <- .capture_value(old, state, .capture_path(path, key))
     stable[i] <- list(new$stable)
     if (!identical(new$value, old)) {
@@ -187,16 +202,19 @@
     }
   }
   if (!changed) {
-    return(list(value = x, stable = stable))
+    return(list(value = x, keys = keys, stable = stable))
   }
-  out <- switch(typeof(x),
+  out <- switch(type,
     language = as.call(parts),
     pairlist = as.pairlist(parts),
     expression = as.expression(parts),
     parts
   )
   attributes(out) <- attributes(x)
-  list(value = out, stable = stable)
+  if (isS4(x)) {
+    out <- asS4(out)
+  }
+  list(value = out, keys = keys, stable = stable)
 }
 
 # The attributes of `x`, in place and in their order. Source references are

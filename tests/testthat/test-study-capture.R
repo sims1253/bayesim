@@ -334,3 +334,49 @@ test_that("an environment captured as a value keeps its private parents", {
   }
   expect_identical(on_worker(transport(reads(e))), 2L)
 })
+
+# S39 --------------------------------------------------------------------------------
+
+test_that("capture handles POSIXlt values in settings and callbacks without overflowing", {
+  lt <- as.POSIXlt("2026-01-01 12:34:56", tz = "UTC")
+  cap <- bayesim:::.capture(lt, "Method \"m\"", "settings")
+  expect_identical(cap$value, lt)
+  expect_type(cap$id, "character")
+  s <- study("posixlt", data.frame(condition_id = "a"), function(condition, context) lt)
+  s <- with_methods(s, m = study_method(
+    function(data, context) list(t = data, s = context$settings$t),
+    settings = list(t = lt)
+  ))
+  s <- with_measure(s, "ok", function(artifacts, context) {
+    data.frame(value = as.numeric(identical(artifacts$fit$t, artifacts$fit$s)))
+  }, needs = "fit")
+  expect_equal(run_study(s, 1, backend = sequential_backend())$measurements$value, 1)
+})
+
+test_that("capture inspects list/call/pairlist parts without S3 dispatch", {
+  e <- new.env(parent = baseenv())
+  e$x <- 1L
+  x <- structure(list(secret = e, ptr = new("externalptr")), class = "bayesim_hidden_s39")
+  registerS3method("as.list", "bayesim_hidden_s39", function(x, ...) list(), envir = globalenv())
+  registerS3method("[[", "bayesim_hidden_s39", function(x, i, ...) NULL, envir = globalenv())
+  registerS3method("length", "bayesim_hidden_s39", function(x) 0L, envir = globalenv())
+  registerS3method("names", "bayesim_hidden_s39", function(x) character(), envir = globalenv())
+  withr::defer({
+    tbl <- get(".__S3MethodsTable__.", envir = baseenv())
+    for (m in c("as.list", "[[", "length", "names")) {
+      nm <- paste0(m, ".bayesim_hidden_s39")
+      if (exists(nm, envir = globalenv(), inherits = FALSE)) rm(list = nm, envir = globalenv())
+      if (exists(nm, envir = tbl, inherits = FALSE)) rm(list = nm, envir = tbl)
+    }
+  })
+  # The hidden externalptr must still be refused.
+  expect_error(bayesim:::.capture(x, "f", "x"), "external pointer")
+  # A hidden environment without externalptr must still be copied and counted.
+  y <- structure(list(secret = e), class = "bayesim_hidden_s39")
+  cap <- bayesim:::.capture(y, "f", "y")
+  expect_false(identical(.subset2(cap$value, 1L), e))
+  expect_identical(.subset2(cap$value, 1L)$x, 1L)
+  id1 <- cap$id
+  e$x <- 2L
+  expect_false(identical(bayesim:::.capture(y, "f", "y")$id, id1))
+})

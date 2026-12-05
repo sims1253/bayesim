@@ -121,10 +121,11 @@
 .holds_reference <- function(x) {
   type <- typeof(x)
   if (type %in% c("list", "expression", "language", "pairlist")) {
-    parts <- if (type %in% c("list", "expression")) x else as.list(x)
+    raw <- if (is.object(x)) .raw_container(x) else x
+    parts <- if (type %in% c("list", "expression")) raw else as.list.default(raw)
     for (i in seq_along(parts)) {
       # A missing argument is a symbol, and symbols are plain.
-      if (!is.symbol(parts[[i]]) && .holds_reference(parts[[i]])) {
+      if (!is.symbol(.subset2(parts, i)) && .holds_reference(.subset2(parts, i))) {
         return(TRUE)
       }
     }

@@ -205,3 +205,37 @@ test_that("an environment shared by two arguments is shared in the callback, and
   expect_equal(out$seen, 2)
   expect_equal(e$x, 1)
 })
+
+# S39 --------------------------------------------------------------------------------
+
+test_that("POSIXlt runtime inputs do not overflow .holds_reference() or .invoke()", {
+  lt <- as.POSIXlt("2026-01-01 12:34:56", tz = "UTC")
+  expect_false(bayesim:::.holds_reference(lt))
+  out <- bayesim:::.invoke("t", function(v) v, v = lt)
+  expect_identical(out, lt)
+})
+
+test_that(".holds_reference() ignores S3 [[, length, and as.list methods", {
+  e <- payload()
+  x <- structure(list(secret = e), class = "bayesim_hidden_invoke_s39")
+  registerS3method("as.list", "bayesim_hidden_invoke_s39", function(x, ...) list(), envir = globalenv())
+  registerS3method("[[", "bayesim_hidden_invoke_s39", function(x, i, ...) NULL, envir = globalenv())
+  registerS3method("length", "bayesim_hidden_invoke_s39", function(x) 0L, envir = globalenv())
+  withr::defer({
+    tbl <- get(".__S3MethodsTable__.", envir = baseenv())
+    for (m in c("as.list", "[[", "length")) {
+      nm <- paste0(m, ".bayesim_hidden_invoke_s39")
+      if (exists(nm, envir = globalenv(), inherits = FALSE)) rm(list = nm, envir = globalenv())
+      if (exists(nm, envir = tbl, inherits = FALSE)) rm(list = nm, envir = tbl)
+    }
+  })
+  expect_true(bayesim:::.holds_reference(x))
+  expect_identical(copy_path(x), "graph")
+  # Mutating the hidden environment inside .invoke() must not reach the caller.
+  bayesim:::.invoke("t", function(v) {
+    env <- .subset2(v, 1L)
+    env$x <- 99
+    NULL
+  }, v = x)
+  expect_equal(e$x, 1)
+})
