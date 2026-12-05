@@ -278,6 +278,8 @@
 # exists.
 .link_file <- function(from, to) suppressWarnings(file.link(from, to))
 
+.rename_path <- function(from, to) suppressWarnings(file.rename(from, to))
+
 # Whether the file system of `dir` makes hard links.
 .links_work <- function(dir) {
   from <- file.path(dir, .tmp_name("link-probe"))
@@ -489,22 +491,31 @@
     token
   }
   for (try in 1:5) {
-    # A rename onto a missing or empty directory succeeds.
-    if (suppressWarnings(file.rename(stage, dir))) {
+    # A rename onto a missing (or, on Unix, empty) directory succeeds.
+    if (.rename_path(stage, dir)) {
       return(won())
     }
     owners <- list.files(dir)
     if (!length(owners)) {
-      # Released meanwhile.
+      # Released meanwhile. On Windows, file.rename() fails onto an existing
+      # empty directory, so move an empty directory aside before retrying.
+      if (dir.exists(dir)) {
+        empty <- file.path(st$claims, paste0(".empty-", token, "-", try))
+        if (.rename_path(dir, empty)) {
+          if (!length(list.files(empty))) {
+            unlink(empty, recursive = TRUE)
+          } else {
+            .rename_path(empty, dir)
+          }
+        }
+      }
       next
     }
     old <- owners[[1L]]
     if (!.claim_stale(old, timeout)) {
       return(NULL)
     }
-    if (
-      suppressWarnings(file.rename(file.path(dir, old), file.path(dir, token)))
-    ) {
+    if (.rename_path(file.path(dir, old), file.path(dir, token))) {
       return(won())
     }
   }
@@ -549,10 +560,29 @@
   }
   dir <- file.path(st$claims, key)
   .trace_op("release", dir)
-  mine <- suppressWarnings(file.remove(file.path(dir, token)))
-  if (mine) {
-    # Fails when another process has claimed the job meanwhile.
-    suppressWarnings(file.remove(dir))
+  if (.Platform$OS.type == "unix") {
+    mine <- suppressWarnings(file.remove(file.path(dir, token)))
+    if (mine) {
+      # Fails when another process has claimed the job meanwhile.
+      suppressWarnings(file.remove(dir))
+    }
+    return(invisible(mine))
   }
-  invisible(mine)
+  # On Windows, file.remove() cannot remove a directory, and file.rename()
+  # cannot overwrite an existing empty directory. Move our claim directory
+  # aside before removing it; restore it if a stale takeover swapped the
+  # owner token right before the rename.
+  if (!file.exists(file.path(dir, token))) {
+    return(invisible(FALSE))
+  }
+  trash <- file.path(st$claims, paste0(".rel-", token))
+  if (!.rename_path(dir, trash)) {
+    return(invisible(FALSE))
+  }
+  if (!file.exists(file.path(trash, token))) {
+    .rename_path(trash, dir)
+    return(invisible(FALSE))
+  }
+  unlink(trash, recursive = TRUE)
+  invisible(TRUE)
 }

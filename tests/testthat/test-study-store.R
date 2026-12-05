@@ -1077,3 +1077,29 @@ test_that("a comparison job computes only what its missing comparisons need", {
   expect_equal(cmp$value[cmp$comparison == "size"], 3)
   expect_equal(noted(calls, "fit"), 1)
 })
+
+test_that("claims remove their directory on release and recover from an empty claim dir", {
+  st <- bayesim:::.store_open(withr::local_tempfile())
+  key <- "k-win-claim"
+  tok <- bayesim:::.claim(st, key)
+  expect_false(is.null(tok))
+  expect_true(bayesim:::.release(st, key, tok))
+  expect_false(dir.exists(file.path(st$claims, key)))
+
+  # Simulate Windows behavior where an existing empty claim directory rejects
+  # file.rename(stage, dir): .claim() moves the empty directory aside and wins.
+  dir.create(file.path(st$claims, key))
+  tok2 <- testthat::with_mocked_bindings(
+    .rename_path = function(from, to) {
+      if (dir.exists(from) && dir.exists(to)) {
+        return(FALSE)
+      }
+      suppressWarnings(file.rename(from, to))
+    },
+    .package = "bayesim",
+    bayesim:::.claim(st, key)
+  )
+  expect_false(is.null(tok2))
+  expect_true(bayesim:::.release(st, key, tok2))
+  expect_false(dir.exists(file.path(st$claims, key)))
+})
