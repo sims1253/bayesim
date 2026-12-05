@@ -85,7 +85,7 @@ result <- run_simulation(config, progress = FALSE)
 #> ✔ Simulation complete: 8/8 tasks succeeded in 0.2s
 print(result)
 #> <bayesim_simulation_result>
-#>   Config fingerprint: 0443023694ffb037043507f14667a212f03a59b2d3913eb62fdbba651afdb417 
+#>   Config fingerprint: 0a565a30f3e2b0791e3828006252aa89f4e24a2470e5e75c9b508f8d6452f881 
 #>   Tasks: 8 
 #>     - Success: 8 
 #>     - Failed: 0 

@@ -74,6 +74,7 @@
 <li>Runs with <code>result_path = NULL</code> no longer copy completed outcomes into an unused in-memory checkpoint store.</li>
 <li>Adaptive stopping now warns when its evaluation step fails instead of passing silently.</li>
 <li>Runs that write results no longer fail under S7 1.0.0 with “No method asJSON S3 class: S7_class_ref”: S7’s own bookkeeping attributes and its marker for a property set to <code>NULL</code> no longer enter the specs of fitters and metrics. For fitters and metrics that were only constructed, not modified afterwards, specs, config fingerprints and run manifests are the same under S7 1.0.0 as under S7 0.2.2, so runs using them still resume after upgrading S7. A data generator that captures an S7 object, such as one from <code><a href="../reference/forward_sim_generator.html">forward_sim_generator()</a></code>, still gets a fingerprint that changes with the S7 version.</li>
+<li>The config fingerprint now includes the data generator’s default arguments, by exact value and type, so generators that differ only in a default no longer share a fingerprint (<a href="https://github.com/sims1253/bayesim/issues/102" class="external-link">#102</a>). The fingerprint of every config changes, so a result path written by an earlier version is refused on resume (<code>resume = "auto"</code> or <code>"must"</code>); start the run in a new <code>result_path</code>.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="metrics-development-version">Metrics<a class="anchor" aria-label="anchor" href="#metrics-development-version"></a></h3>
@@ -95,6 +96,11 @@
 <li>
 <code><a href="../reference/bayesim_contract_error.html">bayesim_contract_error()</a></code> is now exported.</li>
 <li>Precompiled model banks now reject model specs without an explicit prior with a configuration error instead of warning: brms derives data-dependent default priors from the template data and embeds them in the reused binary, silently fitting the whole study with the template’s priors. Opt back in with <code>BrmsFitter(allow_default_priors = TRUE)</code>.</li>
+<li>The session model cache of <code><a href="../reference/CmdStanFitter.html">CmdStanFitter()</a></code> follows the Stan file’s contents: editing the file at the same path, or restoring earlier contents, compiles the program again instead of reusing the old model (<a href="https://github.com/sims1253/bayesim/issues/104" class="external-link">#104</a>). Edited <code>#include</code> files are not tracked. A first compile leaves <code>force_recompile</code> to cmdstanr’s configured default.</li>
+<li>
+<code>CmdStanFitter(stan_code = )</code> now compiles; the code is written to a Stan file first (<a href="https://github.com/sims1253/bayesim/issues/106" class="external-link">#106</a>).</li>
+<li>
+<code><a href="../reference/LinearRegressionFitter.html">LinearRegressionFitter()</a></code> accepts formulas from a <code>fit_grid</code> list-column instead of failing every task with “invalid formula” (<a href="https://github.com/sims1253/bayesim/issues/107" class="external-link">#107</a>).</li>
 </ul></div>
 <div class="section level3">
 <h3 id="analysis-and-reporting-development-version">Analysis and reporting<a class="anchor" aria-label="anchor" href="#analysis-and-reporting-development-version"></a></h3>
@@ -102,7 +108,10 @@
 <code>report()</code> was renamed to <code><a href="../reference/render_report.html">render_report()</a></code> to stop colliding with the generic of the easystats <em>report</em> package. <code>report()</code> remains as a deprecated alias that forwards to <code><a href="../reference/render_report.html">render_report()</a></code> and warns once per session.</li>
 <li>
 <code><a href="../reference/plot_rank_ecdf.html">plot_rank_ecdf()</a></code> normalizes each task’s ranks by that task’s own post-thinning support instead of the panel maximum, so pooling tasks with different <code>n_ranks</code> (ESS-aware thinning) no longer manufactures miscalibration; mixed-support panels warn that the simultaneous band is approximate.</li>
+<li>
+<code><a href="../reference/plot_rank_ecdf.html">plot_rank_ecdf()</a></code> drops missing ranks (failed or skipped tasks) and warns with the number it dropped, and errors when no rank is usable (<a href="https://github.com/sims1253/bayesim/issues/108" class="external-link">#108</a>). Missing ranks previously entered each panel’s sample size, which failed with a size error or, with one usable rank, plotted fabricated ECDF points.</li>
 <li>The fixed-truth bias MCSE uniformly uses <code>sd(est - truth) / sqrt(n)</code>, matching the varying-truth <code>mean_error</code> measures (Morris, White &amp; Crowther 2019, Table 2).</li>
+<li>In the experimental study grammar (<code>inst/experimental/study-grammar.R</code>), a condition field or method setting named <code>id</code> no longer overwrites the canonical <code>condition_id</code> or <code>method_id</code> in result metadata; the colliding field is left out (<a href="https://github.com/sims1253/bayesim/issues/110" class="external-link">#110</a>). Two methods that shared <code>settings$id</code> were grouped under one <code>method_id</code>, and comparing their artifacts failed with a spurious discarded-artifact error.</li>
 </ul></div>
 <div class="section level3">
 <h3 id="sbc-documentation-development-version">SBC documentation<a class="anchor" aria-label="anchor" href="#sbc-documentation-development-version"></a></h3>
