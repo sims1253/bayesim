@@ -508,3 +508,56 @@ test_that("private environments named imports:* or package:* are not treated as 
   expect_true(bayesim:::.is_shared_env(emptyenv()))
   expect_false(bayesim:::.is_shared_env(parent.env(asNamespace("stats"))))
 })
+
+# S43 --------------------------------------------------------------------------------
+
+test_that("capture preserves environment and binding locks and counts them in identity", {
+  # Unlocked vs locked environment.
+  e_open <- new.env(parent = baseenv())
+  e_open$x <- 1L
+  e_locked <- new.env(parent = baseenv())
+  e_locked$x <- 1L
+  lockEnvironment(e_locked, bindings = FALSE)
+
+  cap_open <- bayesim:::.capture(e_open, "open", "e")
+  cap_locked <- bayesim:::.capture(e_locked, "locked", "e")
+  expect_false(environmentIsLocked(cap_open$value))
+  expect_true(environmentIsLocked(cap_locked$value))
+  expect_false(bindingIsLocked("x", cap_locked$value))
+  expect_false(identical(cap_open$id, cap_locked$id))
+
+  # Binding lock preserved and counted.
+  e_bind <- new.env(parent = baseenv())
+  e_bind$x <- 1L
+  e_bind$y <- 2L
+  lockBinding("x", e_bind)
+  cap_bind <- bayesim:::.capture(e_bind, "bind", "e")
+  expect_true(bindingIsLocked("x", cap_bind$value))
+  expect_false(bindingIsLocked("y", cap_bind$value))
+  expect_false(environmentIsLocked(cap_bind$value))
+  expect_false(identical(cap_open$id, cap_bind$id))
+
+  # R6 default instance preserves its environment lock and unlocked fields.
+  skip_if_not_installed("R6")
+  cls <- R6::R6Class("BayesimLockTest", public = list(v = 1L, get = function() self$v),
+                     parent_env = globalenv())
+  obj <- cls$new()
+  expect_true(environmentIsLocked(obj))
+  cap_r6 <- bayesim:::.capture(obj, "r6", "obj")
+  expect_true(environmentIsLocked(cap_r6$value))
+  expect_identical(cap_r6$value$get(), 1L)
+  cap_r6$value$v <- 2L
+  expect_identical(cap_r6$value$get(), 2L)
+  expect_identical(obj$get(), 1L)
+})
+
+test_that("capture handles cyclic environment attributes without stack overflow", {
+  e <- new.env(parent = baseenv())
+  e$v <- 1L
+  attr(e, "self") <- e
+  cap <- bayesim:::.capture(e, "cyc", "e")
+  expect_false(identical(rlang::obj_address(cap$value), rlang::obj_address(e)))
+  expect_identical(rlang::obj_address(attr(cap$value, "self")), rlang::obj_address(cap$value))
+  expect_identical(cap$value$v, 1L)
+  expect_type(cap$id, "character")
+})

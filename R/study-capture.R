@@ -73,19 +73,30 @@
 .capture <- function(x, label, name = "") {
   state <- new.env(parent = emptyenv())
   state$label <- label
-  state$envs <- list()
+  state$n_envs <- 0L
+  state$env_slots <- new.env(parent = emptyenv())
+  state$env_copies <- new.env(parent = emptyenv())
+  state$env_originals <- new.env(parent = emptyenv())
+  state$env_whole <- new.env(parent = emptyenv())
+  state$locked_envs <- new.env(parent = emptyenv())
+  state$locked_bindings <- new.env(parent = emptyenv())
   state$meta <- list()
   state$bound <- list()
   state$closures <- list()
   state$has_placeholders <- FALSE
   state$filled <- new.env(parent = emptyenv())
-  state$bindings <- list()
+  state$bindings <- new.env(parent = emptyenv())
   out <- .capture_value(x, state, name)
   if (isTRUE(state$has_placeholders)) {
     out$value <- .finalize_closures(out$value, state)
   }
+  .apply_env_locks(state)
   .capture_check_size(out$value, state, name)
   list(value = out$value, id = .capture_id(out$stable, state))
+}
+
+.same_object <- function(a, b) {
+  identical(rlang::obj_address(a), rlang::obj_address(b))
 }
 
 # One visit returns both forms of a value: `value`, what a worker receives,
@@ -95,12 +106,13 @@
 
 # The identity: the stable form of the value, and for each copied
 # environment, by its place in the walk, the stable forms of the bindings
-# that the copy holds, its parent and its attributes.
+# that the copy holds, their lock states, its parent, lock state and attributes.
 .capture_id <- function(stable, state) {
-  envs <- lapply(seq_along(state$envs), function(slot) {
+  envs <- lapply(seq_len(state$n_envs), function(slot) {
     bound <- state$bound[[slot]]
     names <- .radix_sort(ls(bound, all.names = TRUE, sorted = FALSE))
-    list(names, lapply(names, function(n) bound[[n]]), state$meta[[slot]])
+    locked <- get0(as.character(slot), envir = state$locked_bindings, inherits = FALSE) %||% character()
+    list(names, lapply(names, function(n) bound[[n]]), names %in% locked, state$meta[[slot]])
   })
   .digest(list("value", stable, envs))
 }
@@ -200,7 +212,7 @@
     old <- .subset2(parts, i)
     new <- .capture_value(old, state, .capture_path(path, key))
     stable[i] <- list(new$stable)
-    if (!identical(new$value, old)) {
+    if (!.same_object(new$value, old)) {
       parts[i] <- list(new$value)
       changed <- TRUE
     }
@@ -239,7 +251,7 @@
       .capture_value(old, state, where)
     }
     stable[[length(stable) + 1L]] <- list(nm, new$stable)
-    if (!identical(new$value, old)) {
+    if (!.same_object(new$value, old)) {
       attr(x, nm) <- new$value
     }
   }
@@ -291,11 +303,11 @@
   bd <- body(copy)
   bd_cap <- .capture_value(bd, state, paste0("body(", if (nzchar(path)) path else "value", ")"))
   rebuilt <- FALSE
-  if (!identical(fl_cap$value, fl)) {
+  if (!.same_object(fl_cap$value, fl)) {
     formals(copy, envir = crate$copy) <- fl_cap$value
     rebuilt <- TRUE
   }
-  if (!identical(bd_cap$value, bd)) {
+  if (!.same_object(bd_cap$value, bd)) {
     body(copy, envir = crate$copy) <- bd_cap$value
     rebuilt <- TRUE
   }
@@ -328,12 +340,12 @@
     assign(rlang::obj_address(entry$placeholder), entry$copy, envir = map)
   }
   root <- .replace_placeholders(root, map)
-  for (entry in state$envs) {
-    e <- entry$copy
+  for (slot in seq_len(state$n_envs)) {
+    e <- get(as.character(slot), envir = state$env_copies, inherits = FALSE)
     for (nm in ls(e, all.names = TRUE, sorted = FALSE)) {
       old <- get(nm, envir = e, inherits = FALSE)
       new <- .replace_placeholders(old, map)
-      if (!identical(new, old)) {
+      if (!.same_object(new, old)) {
         assign(nm, new, envir = e)
       }
     }
@@ -341,15 +353,34 @@
     for (nm in names(attrs)) {
       old <- attrs[[nm]]
       new <- .replace_placeholders(old, map)
-      if (!identical(new, old)) {
+      if (!.same_object(new, old)) {
         attr(e, nm) <- new
       }
     }
   }
-  for (nm in names(state$bindings)) {
-    state$bindings[[nm]] <- .replace_placeholders(state$bindings[[nm]], map)
+  for (nm in ls(state$bindings, all.names = TRUE, sorted = FALSE)) {
+    old <- get(nm, envir = state$bindings, inherits = FALSE)
+    new <- .replace_placeholders(old, map)
+    if (!.same_object(new, old)) {
+      assign(nm, new, envir = state$bindings)
+    }
   }
   root
+}
+
+.apply_env_locks <- function(state) {
+  for (slot in seq_len(state$n_envs)) {
+    key <- as.character(slot)
+    copy <- get(key, envir = state$env_copies, inherits = FALSE)
+    locked <- get0(key, envir = state$locked_bindings, inherits = FALSE)
+    for (nm in locked) {
+      lockBinding(nm, copy)
+    }
+    if (isTRUE(get0(key, envir = state$locked_envs, inherits = FALSE))) {
+      lockEnvironment(copy, bindings = FALSE)
+    }
+  }
+  invisible()
 }
 
 .replace_placeholders <- function(x, map) {
@@ -370,11 +401,11 @@
     bd <- body(x)
     bd_new <- .replace_placeholders(bd, map)
     rebuilt <- FALSE
-    if (!identical(fl_new, fl)) {
+    if (!.same_object(fl_new, fl)) {
       formals(x, envir = env) <- fl_new
       rebuilt <- TRUE
     }
-    if (!identical(bd_new, bd)) {
+    if (!.same_object(bd_new, bd)) {
       body(x, envir = env) <- bd_new
       rebuilt <- TRUE
     }
@@ -394,7 +425,7 @@
       }
       old <- .subset2(parts, i)
       new <- .replace_placeholders(old, map)
-      if (!identical(new, old)) {
+      if (!.same_object(new, old)) {
         parts[i] <- list(new)
         changed <- TRUE
       }
@@ -417,7 +448,7 @@
   for (nm in names(attrs)) {
     old <- attrs[[nm]]
     new <- .replace_placeholders(old, map)
-    if (!identical(new, old)) {
+    if (!.same_object(new, old)) {
       attr(x, nm) <- new
     }
   }
@@ -428,20 +459,24 @@
 # before they are filled, so that cycles end. The parent of a copy is the
 # copy of the parent, up to an environment that every R process has.
 .capture_crate <- function(env, state) {
-  for (s in state$envs) {
-    if (identical(s$original, env)) {
-      return(s)
-    }
+  addr <- rlang::obj_address(env)
+  slot <- get0(addr, envir = state$env_slots, inherits = FALSE)
+  if (!is.null(slot)) {
+    key <- as.character(slot)
+    return(list(copy = get(key, envir = state$env_copies, inherits = FALSE), slot = slot))
   }
   copy <- new.env(parent = emptyenv())
-  slot <- length(state$envs) + 1L
-  entry <- list(original = env, copy = copy, slot = slot, whole = FALSE)
-  state$envs[[slot]] <- entry
+  slot <- state$n_envs + 1L
+  state$n_envs <- slot
+  key <- as.character(slot)
+  assign(addr, slot, envir = state$env_slots)
+  assign(key, copy, envir = state$env_copies)
+  assign(key, env, envir = state$env_originals)
   state$bound[[slot]] <- new.env(parent = emptyenv())
   if (identical(env, globalenv())) {
     parent.env(copy) <- baseenv()
     state$meta[slot] <- list(list("global"))
-    return(entry)
+    return(list(copy = copy, slot = slot))
   }
   parent <- parent.env(env)
   if (.is_shared_env(parent)) {
@@ -461,11 +496,14 @@
   }
   if (isS4(env)) {
     copy <- asS4(copy)
-    entry$copy <- copy
-    state$envs[[slot]] <- entry
+    assign(key, copy, envir = state$env_copies)
   }
-  state$meta[slot] <- list(list("copy", parent_stable, isS4(env), attr_stable))
-  entry
+  env_locked <- environmentIsLocked(env)
+  if (env_locked) {
+    assign(key, TRUE, envir = state$locked_envs)
+  }
+  state$meta[slot] <- list(list("copy", parent_stable, isS4(env), env_locked, attr_stable))
+  list(copy = copy, slot = slot)
 }
 
 # An environment reached as a value travels with all its bindings, and with
@@ -486,9 +524,9 @@
   where <- path
   while (!.is_shared_env(home) && !identical(home, globalenv())) {
     crate <- .capture_crate(home, state)
-    if (!crate$whole) {
-      crate$whole <- TRUE
-      state$envs[[crate$slot]] <- crate
+    key <- as.character(crate$slot)
+    if (!isTRUE(get0(key, envir = state$env_whole, inherits = FALSE))) {
+      assign(key, TRUE, envir = state$env_whole)
       names <- .radix_sort(ls(home, all.names = TRUE, sorted = FALSE))
       for (name in names) {
         .capture_fill(crate, name, home, state, .capture_path(where, name))
@@ -563,7 +601,13 @@
   assign(name, out$value, envir = entry$copy)
   assign(name, out$stable, envir = state$bound[[entry$slot]])
   if (!.is_shared_env(home)) {
-    state$bindings[[path]] <- out$value
+    slot_key <- as.character(entry$slot)
+    orig <- get(slot_key, envir = state$env_originals, inherits = FALSE)
+    if (.same_object(home, orig) && bindingIsLocked(name, home)) {
+      prev <- get0(slot_key, envir = state$locked_bindings, inherits = FALSE)
+      assign(slot_key, c(prev, name), envir = state$locked_bindings)
+    }
+    assign(path, out$value, envir = state$bindings)
   }
   invisible()
 }
@@ -626,9 +670,14 @@
     return(invisible())
   }
   biggest <- name
-  if (length(state$bindings)) {
-    sizes <- vapply(state$bindings, function(v) length(serialize(v, NULL)), numeric(1))
-    biggest <- names(state$bindings)[[which.max(sizes)]]
+  bnames <- ls(state$bindings, all.names = TRUE, sorted = FALSE)
+  if (length(bnames)) {
+    sizes <- vapply(
+      bnames,
+      function(k) length(serialize(get(k, envir = state$bindings, inherits = FALSE), NULL)),
+      numeric(1)
+    )
+    biggest <- bnames[[which.max(sizes)]]
     size <- max(sizes)
   }
   label <- state$label
