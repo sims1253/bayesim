@@ -89,6 +89,7 @@ Suggests:
     brms (>= 2.22.0),
     callr,
     cmdstanr (>= 0.7.0),
+    data.table,
     ggplot2,
     knitr,
     MASS,
