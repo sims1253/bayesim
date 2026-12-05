@@ -583,18 +583,19 @@
     return(invisible())
   }
   entry <- .capture_crate(if (inside) home else last, state)
-  .capture_fill(entry, name, home, state, .capture_path(path, name), from_shared = !inside)
+  .capture_fill(entry, name, home, state, .capture_path(path, name))
 }
 
-.capture_fill <- function(entry, name, home, state, path, from_shared = FALSE) {
+.capture_fill <- function(entry, name, home, state, path) {
   key <- paste(entry$slot, name, sep = "\r")
   if (!is.null(state$filled[[key]])) {
     return(invisible())
   }
   state$filled[[key]] <- TRUE
-  shared_home <- from_shared || .is_shared_env(home)
+  shared_home <- .is_shared_env(home) || .is_package_imports_env(home)
   value <- if (shared_home) {
-    # Attached packages and namespace imports bind lazily loaded exports; reading forces them.
+    # Genuine namespaces, attached packages, and namespace imports bind lazily
+    # loaded exports; reading forces them.
     get(name, envir = home, inherits = FALSE)
   } else {
     .capture_binding(name, home, state, path)
@@ -935,7 +936,10 @@
              ))
   }
   nm <- environmentName(env)
-  startsWith(nm, "package:") && nm %in% search() && identical(env, as.environment(nm))
+  startsWith(nm, "package:") &&
+    nm %in% search() &&
+    identical(env, as.environment(nm)) &&
+    sub("^package:", "", nm) %in% loadedNamespaces()
 }
 
 .env_label <- function(env) {

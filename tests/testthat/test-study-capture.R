@@ -656,3 +656,26 @@ test_that("enclosing dots detection respects syntax exclusions and inspects clos
   make_own <- function(...) function(x = ..1, ...) x
   expect_type(bayesim:::.capture_function(make_own(1L), "f")$id, "character")
 })
+
+# S51 --------------------------------------------------------------------------------
+
+test_that("attached search-path active bindings are refused without evaluating them", {
+  reads <- 0L
+  env_name <- "bayesim-s51-review-env"
+  attach(list(), name = env_name)
+  withr::defer({
+    if (env_name %in% search()) detach(env_name, character.only = TRUE)
+  })
+  attached <- as.environment(env_name)
+  makeActiveBinding("s51_secret", function() {
+    reads <<- reads + 1L
+    42L
+  }, attached)
+
+  f <- eval(quote(function() s51_secret), envir = globalenv())
+  expect_error(
+    bayesim:::.capture_function(f, "f"),
+    "active binding"
+  )
+  expect_identical(reads, 0L)
+})
