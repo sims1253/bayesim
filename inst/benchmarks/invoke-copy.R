@@ -1,18 +1,19 @@
 # Cost of the input copy in .invoke().
 #
-# .invoke() calls every function of a study. An input that holds a reference
-# object reaches the function as a copy, made by a serialize() and
-# unserialize() round trip; .holds_reference() decides. Any other input is
-# passed as it is. This script measures what .invoke() costs on inputs of
-# realistic size, and the share of one study's run time that it takes.
+# .invoke() calls every function of a study with copies of its inputs. An
+# input without a reference object is duplicated in memory; the inputs that
+# hold one are copied together in one serialize() and unserialize() round
+# trip. .holds_reference() decides. This script measures what .invoke()
+# costs on inputs of realistic size, and the share of one study's run time
+# that it takes.
 #
 # Run manually from the package root, against an installed bayesim:
 #   R_LIBS=<library> Rscript inst/benchmarks/invoke-copy.R [part]
 #
 # `part` is "copy" (the cost per input, the default), "study" (one
 # end-to-end run) or "all". To compare builds, install each into its own
-# library, for example one that copies every input and one whose .invoke()
-# passes list(...) unchanged, and run the script with each library.
+# library, for example one that serializes every input, and run the script
+# with each library.
 #
 # Columns of the "copy" part:
 #   size_mb       serialized size of the input, which counts what an
@@ -23,7 +24,9 @@
 #                 itself, as gc() reports it
 #   predicate_us  median time of .holds_reference() on the input, in
 #                 microseconds, when the build has it
-#   copied        whether .holds_reference() says that .invoke() copies it
+#   reference     what .holds_reference() says of it: TRUE takes the
+#                 serialize() path, FALSE the memory copy (or, in a build
+#                 before e24c4a0, no copy at all)
 #
 # On a loaded machine the times say little: compare runs on the same idle
 # machine.
@@ -75,7 +78,7 @@ measure_copy <- function(label, make, reps = 5L) {
     invoke_s = round(stats::median(times), 4),
     peak_mb = round(peak),
     predicate_us = round(us, 1),
-    copied = copied
+    reference = copied
   )
 }
 
@@ -105,10 +108,8 @@ if (part %in% c("copy", "all")) {
 }
 
 # One study: 100 fit jobs. Each fit draws an array of 1,000 parameters, and
-# five measurements read it. A build that copies every input makes 500
-# copies of 32 MB besides the copies of the data and the contexts; the
-# array is plain data, so a build that copies only reference objects makes
-# none of them. The fit here only draws random numbers; a real fit
+# five measurements read it, so each run copies the array 500 times
+# besides the data and the contexts. The fit here only draws random numbers; a real fit
 # takes longer, so the share of the copy in a real study is smaller.
 if (part %in% c("study", "all")) {
   s <- study("copy", data.frame(condition_id = "a"), function(condition, context) 1)
