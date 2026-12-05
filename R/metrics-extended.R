@@ -27,10 +27,10 @@ MaeMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         n_obs = list(role = "count", aggregation = "none", mcse = "none")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -88,10 +88,10 @@ MseMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         n_obs = list(role = "count", aggregation = "none", mcse = "none")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -148,12 +148,12 @@ PosProbMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         mean = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         # by_param values are continuous per-task proportions (fraction of
         # draws > 0), not 0/1 outcomes: aggregate as estimates with an sd MCSE.
         by_param = list(role = "estimate", aggregation = "mean", mcse = "sd")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -222,13 +222,13 @@ PosteriorSummaryMetric <- S7::new_class(
     ),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         mean = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         median = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         sd = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         q_lower = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         q_upper = list(role = "estimate", aggregation = "mean", mcse = "sd")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -336,7 +336,7 @@ SamplerDiagnosticsMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         rhat_max = list(role = "diagnostic", aggregation = "mean", mcse = "sd"),
         ess_bulk_min = list(
           role = "diagnostic",
@@ -354,7 +354,7 @@ SamplerDiagnosticsMetric <- S7::new_class(
           aggregation = "mean",
           mcse = "sd"
         )
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -452,12 +452,12 @@ RankMetric <- S7::new_class(
     ),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         n_draws = list(role = "count", aggregation = "none", mcse = "none"),
         stride = list(role = "count", aggregation = "none", mcse = "none"),
         by_param = list(role = "rank", aggregation = "none", mcse = "none"),
         n_ranks = list(role = "count", aggregation = "none", mcse = "none")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -597,7 +597,7 @@ ElpdLooMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         elpd = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         p_loo = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         se = list(role = "estimate", aggregation = "mean", mcse = "sd"),
@@ -606,7 +606,7 @@ ElpdLooMetric <- S7::new_class(
           aggregation = "mean",
           mcse = "sd"
         )
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -669,12 +669,12 @@ RmseLooMetric <- S7::new_class(
     ),
     needs = S7::new_property(
       S7::class_character,
-      default = c("loo", "epred")
+      default = quote(c("loo", "epred"))
     ),
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         elpd = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         pareto_k_max = list(
@@ -682,7 +682,7 @@ RmseLooMetric <- S7::new_class(
           aggregation = "mean",
           mcse = "sd"
         )
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -767,15 +767,15 @@ R2LooMetric <- S7::new_class(
     ),
     needs = S7::new_property(
       S7::class_character,
-      default = c("loo", "epred")
+      default = quote(c("loo", "epred"))
     ),
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         elpd = list(role = "estimate", aggregation = "mean", mcse = "sd")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -876,10 +876,10 @@ ElpdTestMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         n_obs = list(role = "count", aggregation = "none", mcse = "none")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -936,7 +936,7 @@ R2TestMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         n_obs = list(role = "count", aggregation = "none", mcse = "none"),
         undefined = list(
@@ -944,7 +944,7 @@ R2TestMetric <- S7::new_class(
           aggregation = "none",
           mcse = "none"
         )
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )

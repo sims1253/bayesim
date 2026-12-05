@@ -24,12 +24,12 @@ describe("direct subclass construction", {
         ),
         needs = S7::new_property(
           S7::class_character,
-          default = c("predictions", "log_lik")
+          default = quote(c("predictions", "log_lik"))
         ),
         required = S7::new_property(S7::class_logical, default = TRUE),
         schema = S7::new_property(
           S7::class_list,
-          default = list(value = list(role = "estimate"))
+          default = quote(list(value = list(role = "estimate")))
         )
       )
     )
@@ -316,10 +316,10 @@ describe("validate_metric() representative execution path", {
         ),
         schema = S7::new_property(
           S7::class_list,
-          default = list(
+          default = quote(list(
             value = list(role = "estimate"),
             ghost_field = list(role = "estimate")
-          )
+          ))
         )
       )
     )

@@ -128,7 +128,7 @@ describe("package-external extension workflow", {
         ),
         needs = S7::new_property(
           S7::class_character,
-          default = c("predictions", "log_lik")
+          default = quote(c("predictions", "log_lik"))
         ),
         required = S7::new_property(S7::class_logical, default = TRUE)
       )
