@@ -750,3 +750,50 @@ test_that("private environments with package:* name attribute or .__NAMESPACE__.
     "x.*\\.__NAMESPACE__\\."
   )
 })
+
+# S55 --------------------------------------------------------------------------------
+
+test_that("classed calls do not trigger S3 dispatch in quote() promise check or .qualified_packages()", {
+  len_hits <- 0L
+  as_list_hits <- 0L
+  sub_hits <- 0L
+  cls <- "bayesim_s55_review_call"
+  registerS3method("length", cls, function(x) {
+    len_hits <<- len_hits + 1L
+    0L
+  }, envir = globalenv())
+  registerS3method("as.list", cls, function(x, ...) {
+    as_list_hits <<- as_list_hits + 1L
+    list()
+  }, envir = globalenv())
+  registerS3method("[[", cls, function(x, i, ...) {
+    sub_hits <<- sub_hits + 1L
+    NULL
+  }, envir = globalenv())
+  withr::defer({
+    tbl <- get(".__S3MethodsTable__.", envir = baseenv())
+    for (m in c("length", "as.list", "[[")) {
+      nm <- paste0(m, ".", cls)
+      if (exists(nm, envir = globalenv(), inherits = FALSE)) rm(list = nm, envir = globalenv())
+      if (exists(nm, envir = tbl, inherits = FALSE)) rm(list = nm, envir = tbl)
+    }
+  })
+
+  # 1. Classed call as unforced quote() promise expression.
+  e <- new.env(parent = baseenv())
+  qcall <- structure(quote(quote(2L)), class = cls)
+  eval(call("delayedAssign", "k", qcall, eval.env = baseenv(), assign.env = e))
+  f_prom <- eval(quote(function() k), envir = e)
+  cap_prom <- bayesim:::.capture_function(f_prom, "f_prom")
+  expect_identical(cap_prom$fn(), 2L)
+  expect_identical(len_hits, 0L)
+  expect_identical(as_list_hits, 0L)
+  expect_identical(sub_hits, 0L)
+
+  # 2. Classed call inspected by .qualified_packages().
+  pkg_call <- structure(quote(stats::median(1:3)), class = cls)
+  expect_identical(bayesim:::.qualified_packages(pkg_call), "stats")
+  expect_identical(len_hits, 0L)
+  expect_identical(as_list_hits, 0L)
+  expect_identical(sub_hits, 0L)
+})

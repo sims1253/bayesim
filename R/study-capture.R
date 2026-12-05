@@ -686,13 +686,12 @@
 # resolving statically to base's function in the promise's own environment.
 # Active and lazy bindings are never evaluated.
 .is_base_quote <- function(code, name, env) {
-  if (length(code) != 2L) {
+  raw <- as.list.default(.raw_container(code))
+  if (length(raw) != 2L) {
     return(FALSE)
   }
-  head <- code[[1L]]
-  qualified <- is.call(head) && length(head) == 3L &&
-    identical(head[[1L]], quote(`::`)) &&
-    identical(head[[2L]], quote(base)) && identical(head[[3L]], quote(quote))
+  head <- .subset2(raw, 1L)
+  qualified <- .is_qualified_base_quote(head)
   if (!identical(head, quote(quote)) && !qualified) {
     return(FALSE)
   }
@@ -1082,20 +1081,25 @@
 
 # Package names that an expression uses with `::` or `:::`.
 .qualified_packages <- function(expr) {
-  if (!is.call(expr) && !is.pairlist(expr)) {
+  type <- typeof(expr)
+  if (type != "language" && type != "pairlist") {
     return(character())
   }
+  parts <- as.list.default(.raw_container(expr))
   out <- character()
-  if (is.call(expr) && length(expr) == 3L &&
-      (identical(expr[[1L]], quote(`::`)) || identical(expr[[1L]], quote(`:::`)))) {
-    out <- as.character(expr[[2L]])
+  if (type == "language" && length(parts) == 3L &&
+      (identical(.subset2(parts, 1L), quote(`::`)) ||
+       identical(.subset2(parts, 1L), quote(`:::`)))) {
+    pkg <- .subset2(parts, 2L)
+    if (is.symbol(pkg) || is.character(pkg)) {
+      out <- as.character(pkg)
+    }
   }
   # Index the parts: a part can be the empty symbol of a missing argument,
   # which cannot be bound to a loop variable and used.
-  parts <- as.list(expr)
   for (i in seq_along(parts)) {
-    if (is.call(parts[[i]]) || (is.pairlist(parts[[i]]) && length(parts[[i]]))) {
-      out <- c(out, .qualified_packages(parts[[i]]))
+    if (typeof(.subset2(parts, i)) %in% c("language", "pairlist")) {
+      out <- c(out, .qualified_packages(.subset2(parts, i)))
     }
   }
   out
