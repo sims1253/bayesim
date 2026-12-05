@@ -299,7 +299,7 @@
       fn <- activeBindingFunction(nm, src)
       makeActiveBinding(nm, .copy_memo(fn, memo, roots), dst)
     } else if (rlang::env_binding_are_lazy(src, nm)) {
-      code <- do.call(substitute, list(as.name(nm), src))
+      code <- .copy_memo(do.call(substitute, list(as.name(nm), src)), memo, roots)
       quo <- rlang::eval_bare(as.call(list(rlang::enquo0, as.name(nm))), src)
       penv <- .copy_memo(rlang::quo_get_env(quo), memo, roots)
       eval(call("delayedAssign", nm, code, eval.env = penv, assign.env = dst))

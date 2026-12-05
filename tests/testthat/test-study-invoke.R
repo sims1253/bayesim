@@ -291,3 +291,58 @@ test_that("data.frame shared between a plain arg and a reference-holding arg sta
   expect_identical(res$b_val, 42L)
   expect_identical(x$a[[1L]], 1L)
 })
+
+# S49 --------------------------------------------------------------------------------
+
+test_that(".invoke() isolates environments inside unforced promise expressions", {
+  e <- new.env(parent = emptyenv())
+  e$n <- 1L
+  f <- do.call(function(x) function() x, list(e))
+  out <- bayesim:::.invoke("t", function(cb) {
+    env <- cb()
+    env$n <- 2L
+    env$n
+  }, cb = f)
+  expect_identical(out, 2L)
+  expect_identical(e$n, 1L)
+  expect_identical(f()$n, 1L)
+})
+
+test_that("run_study() isolates unforced promise expressions across measurements", {
+  s <- study(
+    "s49",
+    data.frame(condition_id = "c1"),
+    function(condition, context) 1L
+  )
+  m <- study_method(function(data, context) {
+    e <- new.env(parent = emptyenv())
+    e$n <- 1L
+    do.call(function(x) function() x, list(e))
+  })
+  s <- with_methods(s, m = m)
+  s <- with_measure(
+    s,
+    "m1",
+    function(artifacts, context) {
+      env <- artifacts$fit()
+      before <- env$n
+      env$n <- 2L
+      data.frame(before = before, after = env$n)
+    },
+    needs = "fit"
+  )
+  s <- with_measure(
+    s,
+    "m2",
+    function(artifacts, context) {
+      env <- artifacts$fit()
+      before <- env$n
+      env$n <- 3L
+      data.frame(before = before, after = env$n)
+    },
+    needs = "fit"
+  )
+  res <- run_study(s, 1)
+  expect_identical(res$measurements$before, c(1L, 1L))
+  expect_identical(res$measurements$after, c(2L, 3L))
+})
