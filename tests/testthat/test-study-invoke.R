@@ -346,3 +346,29 @@ test_that("run_study() isolates unforced promise expressions across measurements
   expect_identical(res$measurements$before, c(1L, 1L))
   expect_identical(res$measurements$after, c(2L, 3L))
 })
+
+# S50 --------------------------------------------------------------------------------
+
+test_that("cycles starting at a data.table preserve alias identity in .invoke() while isolating caller", {
+  skip_if_not_installed("data.table")
+  d <- data.table::data.table(a = 1:3)
+  e <- new.env(parent = emptyenv())
+  data.table::setattr(d, "env", e)
+  e$d <- d
+
+  res <- bayesim:::.invoke("t", function(x) {
+    data.table::set(x, j = "b", value = 10:12)
+    env_d <- attr(x, "env")$d
+    list(
+      same_addr = identical(rlang::obj_address(x), rlang::obj_address(env_d)),
+      has_b = "b" %in% names(env_d),
+      b_val = env_d$b
+    )
+  }, x = d)
+
+  expect_true(res$same_addr)
+  expect_true(res$has_b)
+  expect_identical(res$b_val, 10:12)
+  expect_false("b" %in% names(d))
+  expect_false("b" %in% names(e$d))
+})

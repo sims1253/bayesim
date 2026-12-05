@@ -100,16 +100,27 @@
   }
 }
 
-.copy_graph <- function(x) {
+.copy_isolated <- function(x) {
   memo <- new.env(parent = emptyenv())
   roots <- new.env(parent = emptyenv())
-  .copy_memo(x, memo, roots)
+  pending <- new.env(parent = emptyenv())
+  pending$envs <- list()
+  out <- .copy_memo(x, memo, roots, pending)
+  i <- 1L
+  while (i <= length(pending$envs)) {
+    item <- pending$envs[[i]]
+    i <- i + 1L
+    .copy_env_into(item$src, item$dst, memo, roots, pending)
+  }
+  out
+}
+
+.copy_graph <- function(x) {
+  .copy_isolated(x)
 }
 
 .copy_plain <- function(x) {
-  memo <- new.env(parent = emptyenv())
-  roots <- new.env(parent = emptyenv())
-  .copy_memo(x, memo, roots)
+  .copy_isolated(x)
 }
 
 .is_package_imports_env <- function(env) {
@@ -125,7 +136,7 @@
   .is_shared_env(env) || identical(env, globalenv()) || .is_package_imports_env(env)
 }
 
-.copy_memo <- function(x, memo, roots) {
+.copy_memo <- function(x, memo, roots, pending) {
   if (is.null(x)) {
     return(NULL)
   }
@@ -143,9 +154,12 @@
       return(hit)
     }
     cp <- new.env(parent = emptyenv())
+    if (isS4(x)) {
+      cp <- asS4(cp)
+    }
     assign(addr, x, envir = roots)
     assign(addr, cp, envir = memo)
-    .copy_env_into(x, cp, memo, roots)
+    pending$envs[[length(pending$envs) + 1L]] <- list(src = x, dst = cp)
     return(cp)
   }
   addr <- rlang::obj_address(x)
@@ -159,7 +173,7 @@
       cp <- rlang::duplicate(x, shallow = FALSE)
     } else {
       cp <- rlang::duplicate(x, shallow = TRUE)
-      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
       attributes(cp) <- new_attrs
       if (isS4(x)) {
         cp <- asS4(cp)
@@ -178,7 +192,7 @@
     }
     for (i in seq_along(parts)) {
       if (!is.symbol(.subset2(parts, i))) {
-        parts[i] <- list(.copy_memo(.subset2(parts, i), memo, roots))
+        parts[i] <- list(.copy_memo(.subset2(parts, i), memo, roots, pending))
       }
     }
     cp <- switch(type,
@@ -202,9 +216,9 @@
       if (is_dt && ".internal.selfref" %in% names(attrs)) {
         attrs[[".internal.selfref"]] <- NULL
       }
-      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
       if (!is.null(rn)) {
-        new_attrs$row.names <- .copy_memo(rn, memo, roots)
+        new_attrs$row.names <- .copy_memo(rn, memo, roots, pending)
       }
       if (type %in% c("language", "pairlist")) {
         for (nm in names(new_attrs)) {
@@ -214,7 +228,7 @@
         attributes(cp) <- new_attrs
       }
     } else if (!is.null(rn)) {
-      attr(cp, "row.names") <- .copy_memo(rn, memo, roots)
+      attr(cp, "row.names") <- .copy_memo(rn, memo, roots, pending)
     }
     if (isS4(x)) {
       cp <- asS4(cp)
@@ -230,7 +244,7 @@
     cp <- rlang::duplicate(x, shallow = TRUE)
     attrs <- attributes(x)
     if (!is.null(attrs)) {
-      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
     }
     cp <- asS4(cp)
     assign(addr, x, envir = roots)
@@ -239,24 +253,11 @@
   }
   if (type == "closure") {
     env <- environment(x)
-    env_cp <- if (.is_invoke_shared_env(env)) {
-      env
-    } else {
-      env_addr <- rlang::obj_address(env)
-      existing <- get0(env_addr, envir = memo, inherits = FALSE)
-      if (!is.null(existing)) {
-        existing
-      } else {
-        shell <- new.env(parent = emptyenv())
-        assign(env_addr, env, envir = roots)
-        assign(env_addr, shell, envir = memo)
-        shell
-      }
-    }
+    env_cp <- .copy_memo(env, memo, roots, pending)
     fl <- formals(x)
     bd <- body(x)
-    fl_cp <- .copy_memo(fl, memo, roots)
-    bd_cp <- .copy_memo(bd, memo, roots)
+    fl_cp <- .copy_memo(fl, memo, roots, pending)
+    bd_cp <- .copy_memo(bd, memo, roots, pending)
     cp <- rlang::duplicate(x, shallow = TRUE)
     environment(cp) <- env_cp
     if (!identical(rlang::obj_address(fl_cp), rlang::obj_address(fl))) {
@@ -267,17 +268,13 @@
     }
     attrs <- attributes(x)
     if (!is.null(attrs)) {
-      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
     }
     if (isS4(x)) {
       cp <- asS4(cp)
     }
     assign(addr, x, envir = roots)
     assign(addr, cp, envir = memo)
-    if (!.is_invoke_shared_env(env) &&
-        is.null(get0(paste0("done:", rlang::obj_address(env)), envir = memo, inherits = FALSE))) {
-      .copy_env_into(env, env_cp, memo, roots)
-    }
     return(cp)
   }
   cp <- unserialize(serialize(x, NULL))
@@ -286,22 +283,22 @@
   cp
 }
 
-.copy_env_into <- function(src, dst, memo, roots) {
+.copy_env_into <- function(src, dst, memo, roots, pending) {
   done_key <- paste0("done:", rlang::obj_address(src))
   if (isTRUE(get0(done_key, envir = memo, inherits = FALSE))) {
     return(invisible())
   }
   assign(done_key, TRUE, envir = memo)
-  parent.env(dst) <- .copy_memo(parent.env(src), memo, roots)
+  parent.env(dst) <- .copy_memo(parent.env(src), memo, roots, pending)
   locked_names <- character()
   for (nm in ls(src, all.names = TRUE, sorted = FALSE)) {
     if (bindingIsActive(nm, src)) {
       fn <- activeBindingFunction(nm, src)
-      makeActiveBinding(nm, .copy_memo(fn, memo, roots), dst)
+      makeActiveBinding(nm, .copy_memo(fn, memo, roots, pending), dst)
     } else if (rlang::env_binding_are_lazy(src, nm)) {
-      code <- .copy_memo(do.call(substitute, list(as.name(nm), src)), memo, roots)
+      code <- .copy_memo(do.call(substitute, list(as.name(nm), src)), memo, roots, pending)
       quo <- rlang::eval_bare(as.call(list(rlang::enquo0, as.name(nm))), src)
-      penv <- .copy_memo(rlang::quo_get_env(quo), memo, roots)
+      penv <- .copy_memo(rlang::quo_get_env(quo), memo, roots, pending)
       eval(call("delayedAssign", nm, code, eval.env = penv, assign.env = dst))
     } else {
       missing_sentinel <- new.env(parent = emptyenv())
@@ -309,7 +306,7 @@
       if (identical(val, missing_sentinel)) {
         assign(nm, quote(expr = ), envir = dst)
       } else {
-        assign(nm, .copy_memo(val, memo, roots), envir = dst)
+        assign(nm, .copy_memo(val, memo, roots, pending), envir = dst)
       }
     }
     if (bindingIsLocked(nm, src)) {
@@ -318,7 +315,7 @@
   }
   attrs <- attributes(src)
   for (nm in names(attrs)) {
-    attr(dst, nm) <- .copy_memo(attrs[[nm]], memo, roots)
+    attr(dst, nm) <- .copy_memo(attrs[[nm]], memo, roots, pending)
   }
   if (isS4(src)) {
     dst <- asS4(dst)
