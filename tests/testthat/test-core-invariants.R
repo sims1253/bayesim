@@ -495,3 +495,327 @@ test_that("generator fingerprinting hashes closure-captured and formals-embedded
     config_fingerprint(make_config(emb_m2))
   ))
 })
+
+test_that("canonicalize_s7 preserves base-type S7 payloads (S1)", {
+  PayloadInt <- S7::new_class("PayloadInt", parent = S7::class_integer)
+  PayloadList <- S7::new_class(
+    "PayloadList",
+    parent = S7::class_list,
+    properties = list(
+      tag = S7::new_property(S7::class_character, default = "t")
+    )
+  )
+
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  make_int_gen <- function(val) {
+    p <- PayloadInt(val)
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + as.integer(p)),
+        response = "y"
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_int_gen(1L))),
+    config_fingerprint(make_config(make_int_gen(2L)))
+  ))
+
+  make_list_gen <- function(val) {
+    p <- PayloadList(list(a = val))
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + p[[1L]]),
+        response = "y"
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_list_gen(1L))),
+    config_fingerprint(make_config(make_list_gen(2L)))
+  ))
+})
+
+test_that("canonicalize_s7 handles S3 list classes with custom [[ without S3 dispatch (S2)", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  pv1 <- package_version("1.2.3")
+  pv2 <- package_version("2.3.4")
+
+  # Non-S7 object must be returned untouched
+  expect_identical(bayesim:::canonicalize_s7(pv1), pv1)
+
+  make_pv_gen <- function(pv) {
+    force(pv)
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n)),
+        response = "y",
+        ver = as.character(pv)
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_pv_gen(pv1))),
+    config_fingerprint(make_config(make_pv_gen(pv2)))
+  ))
+})
+
+test_that("pilot fits preserve valid bayesim_fit_result contract for extract_draws() (S3)", {
+  ValidatingLinearFitter <- S7::new_class(
+    "ValidatingLinearFitter",
+    parent = LinearRegressionFitter
+  )
+  S7::method(extract_draws, ValidatingLinearFitter) <- function(
+    fitter,
+    fit_result,
+    variables = NULL
+  ) {
+    bayesim:::validate_bayesim_fit_result(fit_result)
+    S7::super(fitter, LinearRegressionFitter) |>
+      extract_draws(fit_result, variables = variables)
+  }
+
+  set.seed(1)
+  pilot <- list(
+    train = data.frame(x = stats::rnorm(20), y = stats::rnorm(20)),
+    response = "y"
+  )
+  pred_gen <- function(ds, ctx) data.frame(x = stats::rnorm(ds$n))
+
+  fsg <- forward_sim_generator(
+    fitter = ValidatingLinearFitter(n_draws = 10L),
+    fit_spec = list(formula = y ~ x),
+    pilot_bundle = pilot,
+    predictor_generator = pred_gen
+  )
+  expect_true(is.function(fsg))
+  sim_out <- fsg(list(n = 5L), list(task_id = "t1", rep_idx = 1L))
+  expect_true(is.list(sim_out) && is.data.frame(sim_out$train))
+
+  pdg <- prior_draws_generator(
+    fitter = ValidatingLinearFitter(n_draws = 10L),
+    fit_spec = list(formula = y ~ x),
+    pilot_bundle = pilot,
+    predictor_generator = pred_gen
+  )
+  expect_true(is.function(pdg))
+  prior_out <- pdg(list(n = 5L), list(task_id = "t1", rep_idx = 1L))
+  expect_true(is.list(prior_out) && is.data.frame(prior_out$train))
+
+  # Live pilot fit_result inside closure must remain valid while fingerprint is deterministic
+  fr_live <- environment(fsg)$fr
+  expect_no_error(bayesim:::validate_bayesim_fit_result(fr_live))
+})
+
+test_that("s7_object_state preserves extra stored attribute order for custom setters (S4)", {
+  CustomStoreFitter <- S7::new_class(
+    "CustomStoreFitter",
+    parent = Fitter,
+    properties = list(
+      name = S7::new_property(S7::class_character, default = "custom_store"),
+      first_prop = S7::new_property(
+        S7::class_integer,
+        default = 1L,
+        getter = function(self) attr(self, "z_store", exact = TRUE),
+        setter = function(self, value) {
+          attr(self, "z_store") <- value
+          self
+        }
+      ),
+      second_prop = S7::new_property(
+        S7::class_integer,
+        default = 2L,
+        getter = function(self) attr(self, "a_store", exact = TRUE),
+        setter = function(self, value) {
+          attr(self, "a_store") <- value
+          self
+        }
+      )
+    )
+  )
+
+  f <- CustomStoreFitter(first_prop = 10L, second_prop = 20L)
+  state <- bayesim:::s7_object_state(f)
+  expect_identical(
+    names(state),
+    c(
+      "name",
+      "supports_predictions",
+      "supports_log_lik",
+      "supports_loo",
+      "supports_epred",
+      "z_store",
+      "a_store"
+    )
+  )
+})
+
+test_that("canonicalize_s7 handles attributes, expressions, functions, and environments (S5)", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  # 1. Formal default with S7 in attribute
+  base_gen <- function(data_spec, task_ctx, cfg = NULL) {
+    list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+  }
+  attr_10 <- base_gen
+  formals(attr_10)$cfg <- structure(
+    list(),
+    fitter = LinearRegressionFitter(n_draws = 10L)
+  )
+  attr_25 <- base_gen
+  formals(attr_25)$cfg <- structure(
+    list(),
+    fitter = LinearRegressionFitter(n_draws = 25L)
+  )
+  expect_false(identical(
+    config_fingerprint(make_config(attr_10)),
+    config_fingerprint(make_config(attr_25))
+  ))
+
+  # 2. Atomic vector with S7 attribute
+  make_atomic_attr_gen <- function(n_draws) {
+    x <- structure(1L, fitter = LinearRegressionFitter(n_draws = n_draws))
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + as.integer(x)),
+        response = "y"
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_atomic_attr_gen(10L))),
+    config_fingerprint(make_config(make_atomic_attr_gen(25L)))
+  ))
+
+  # 3. Expression vector containing an S7 object
+  make_expr_gen <- function(n_draws) {
+    ex <- expression(NULL)
+    ex[[1L]] <- LinearRegressionFitter(n_draws = n_draws)
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n)),
+        response = "y",
+        ex = ex
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_expr_gen(10L))),
+    config_fingerprint(make_config(make_expr_gen(25L)))
+  ))
+
+  # 4. Captured function whose closure/formals/attributes contain S7
+  make_fn_gen <- function(n_draws) {
+    helper <- local({
+      f <- LinearRegressionFitter(n_draws = n_draws)
+      function(n) stats::rnorm(n) + f@n_draws * 0
+    })
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = do.call(helper, list(data_spec$n))),
+        response = "y"
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_fn_gen(10L))),
+    config_fingerprint(make_config(make_fn_gen(25L)))
+  ))
+
+  # 5. Captured user environment (including cyclic self-reference & active binding)
+  active_called <- FALSE
+  make_env_gen <- function(n_draws) {
+    box <- new.env(parent = emptyenv())
+    box$fitter <- LinearRegressionFitter(n_draws = n_draws)
+    box$self <- box
+    makeActiveBinding(
+      "lazy",
+      function() {
+        active_called <<- TRUE
+        1L
+      },
+      box
+    )
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(
+          y = stats::rnorm(data_spec$n) + box$fitter@n_draws * 0
+        ),
+        response = "y"
+      )
+    }
+  }
+  fp_env_10 <- config_fingerprint(make_config(make_env_gen(10L)))
+  fp_env_25 <- config_fingerprint(make_config(make_env_gen(25L)))
+  expect_false(active_called)
+  expect_false(identical(fp_env_10, fp_env_25))
+
+  # 6. Cyclic environment without S7 objects is returned untouched
+  plain_env <- new.env(parent = emptyenv())
+  plain_env$a <- 1L
+  plain_env$self <- plain_env
+  expect_identical(bayesim:::canonicalize_s7(plain_env), plain_env)
+
+  # 7. Structural check: S7 objects inside attributes, expressions, functions,
+  # and cyclic environments are replaced by bayesim_s7_state
+  x_can <- bayesim:::canonicalize_s7(structure(
+    1L,
+    fitter = LinearRegressionFitter(n_draws = 10L)
+  ))
+  expect_s3_class(attr(x_can, "fitter"), "bayesim_s7_state")
+
+  ex_raw <- expression(NULL)
+  ex_raw[[1L]] <- LinearRegressionFitter(n_draws = 10L)
+  ex_can <- bayesim:::canonicalize_s7(ex_raw)
+  expect_true(is.expression(ex_can))
+  expect_s3_class(ex_can[[1L]], "bayesim_s7_state")
+
+  fn_raw <- local({
+    f <- LinearRegressionFitter(n_draws = 10L)
+    function(x) x
+  })
+  attr(fn_raw, "extra") <- LinearRegressionFitter(n_draws = 5L)
+  fn_can <- bayesim:::canonicalize_s7(fn_raw)
+  expect_s3_class(environment(fn_can)$f, "bayesim_s7_state")
+  expect_s3_class(attr(fn_can, "extra"), "bayesim_s7_state")
+
+  cyc <- new.env(parent = emptyenv())
+  cyc$fitter <- LinearRegressionFitter(n_draws = 10L)
+  cyc$self <- cyc
+  cyc_can <- bayesim:::canonicalize_s7(cyc)
+  expect_true(is.environment(cyc_can))
+  expect_true(identical(cyc_can$self, cyc_can))
+  expect_s3_class(cyc_can$fitter, "bayesim_s7_state")
+})
