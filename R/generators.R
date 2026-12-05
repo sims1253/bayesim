@@ -898,17 +898,13 @@ forward_sim_generator <- function(
 #' @noRd
 .pilot_fit <- function(fitter, pilot_bundle, fit_spec) {
   seed <- pilot_bundle$.pilot_seed %||% 0L
-  fr <- fit_model(
+  fit_model(
     fitter,
     data_bundle = pilot_bundle,
     fit_spec = fit_spec,
     seed = seed,
     task_ctx = list(task_id = "pilot", rep_idx = 1L)
   )
-  # Wall-clock timing of the pilot fit does not affect generated data and would
-  # otherwise make a generator's closure fingerprint vary across runs.
-  fr$timing <- NULL
-  fr
 }
 
 #' Resolve the response name from a fit_spec (LHS of fit_spec$formula).
