@@ -1,6 +1,14 @@
 [lint]
 # Keep jarl's default rule set and its default exclusions for generated files.
 default-exclude = true
-# The package's own tests and vignettes access bayesim internals via `:::`,
-# which is standard practice for a package's own test suite.
-ignore = ["internal_function"]
+
+# `<<-` is used for closure state (timers, warning collectors, call counters
+# in mocks), which is ordinary R, so only `->>` and `:::` stay flagged.
+[lint.undesirable_operator]
+operators = ["->>", ":::"]
+
+# The package's own tests access bayesim internals via `:::`, which is
+# standard practice for a package's own test suite. jarl can only ignore a
+# whole rule per path, so `->>` is not flagged in tests either.
+[lint.per-file-ignores]
+"tests/**" = ["undesirable_operator"]
