@@ -255,9 +255,12 @@ gen_mutate <- function(x, seen = new.env(parent = emptyenv())) {
   invisible()
 }
 
-# Case `seed`: a value and the callback over it.
+# Case `seed`: a value and the callback over it. The kinds are explicit:
+# with_seed() otherwise keeps the session's kind, and another test can leave
+# the session on L'Ecuyer-CMRG.
 gen_case <- function(seed) {
-  withr::with_seed(seed, {
+  withr::with_seed(seed, .rng_kind = "Mersenne-Twister", .rng_normal_kind = "Inversion",
+                   .rng_sample_kind = "Rejection", {
     v <- gen_value()
     list(seed = seed, value = v, callback = gen_callback(v))
   })
