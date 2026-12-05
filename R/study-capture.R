@@ -249,8 +249,10 @@
 .capture_closure <- function(f, state, path) {
   env <- environment(f)
   if (.is_shared_env(env)) {
-    # A package function travels as a namespace reference.
-    return(.cap(f, .stable_package_function(f, env)))
+    # A package function travels as a namespace reference, with any custom
+    # attributes captured into both transport and identity.
+    attrs <- .capture_attributes(f, state, path)
+    return(.cap(attrs$value, list(.stable_package_function(f, env), attrs$stable)))
   }
   for (i in seq_along(state$closures)) {
     if (identical(state$closures[[i]]$original, f)) {
@@ -800,14 +802,19 @@
   identical(env, baseenv()) || identical(env, .BaseNamespaceEnv)
 }
 
-# Namespaces, their import environments and attached package environments are
-# available on workers by name and are never copied.
+# Loaded namespaces, attached package environments, base and the empty
+# environment are available on workers by reference and are never copied.
 .is_shared_env <- function(env) {
-  isNamespace(env) ||
-    .is_base_env(env) ||
-    identical(env, emptyenv()) ||
-    startsWith(environmentName(env), "imports:") ||
-    startsWith(environmentName(env), "package:")
+  if (.is_base_env(env) || identical(env, emptyenv())) {
+    return(TRUE)
+  }
+  if (isNamespace(env)) {
+    nm <- getNamespaceName(env)
+    return(is.character(nm) && length(nm) == 1L &&
+             nm %in% loadedNamespaces() && identical(env, asNamespace(nm)))
+  }
+  nm <- environmentName(env)
+  startsWith(nm, "package:") && nm %in% search() && identical(env, as.environment(nm))
 }
 
 .env_label <- function(env) {

@@ -457,3 +457,54 @@ test_that("recursive closure copies are finalized with captured attributes and f
   wrapped_fn <- environment(cap$fn)$wrapped$f
   expect_identical(attr(wrapped_fn, "payload")$x, 1L)
 })
+
+# S42 --------------------------------------------------------------------------------
+
+test_that("package functions capture and count their custom attributes", {
+  f1 <- stats::median
+  attr(f1, "tag") <- 1L
+  f2 <- stats::median
+  attr(f2, "tag") <- 2L
+  expect_false(identical(identity_of(f1), identity_of(f2)))
+  expect_false(identical(identity_of(f1), identity_of(stats::median)))
+
+  p <- new.env(parent = baseenv())
+  p$v <- 1L
+  f3 <- stats::median
+  attr(f3, "payload") <- p
+  cap <- bayesim:::.capture_function(f3, "f3")
+  expect_false(identical(attr(cap$fn, "payload"), p))
+  expect_identical(attr(cap$fn, "payload")$v, 1L)
+  p$v <- 2L
+  expect_identical(attr(cap$fn, "payload")$v, 1L)
+  expect_false(identical(identity_of(f3), cap$id))
+
+  f4 <- stats::median
+  attr(f4, "ptr") <- new("externalptr")
+  expect_error(bayesim:::.capture_function(f4, "f4"), "external pointer")
+})
+
+test_that("private environments named imports:* or package:* are not treated as shared", {
+  e1 <- new.env(parent = baseenv())
+  attr(e1, "name") <- "imports:xyz"
+  e1$x <- 1L
+  e2 <- new.env(parent = baseenv())
+  attr(e2, "name") <- "imports:xyz"
+  e2$x <- 2L
+  expect_false(bayesim:::.is_shared_env(e1))
+  expect_false(identical(identity_of(returning(e1)), identity_of(returning(e2))))
+  cap <- bayesim:::.capture(e1, "e1", "e1")
+  expect_false(identical(cap$value, e1))
+  expect_identical(cap$value$x, 1L)
+
+  fake_pkg <- new.env(parent = baseenv())
+  attr(fake_pkg, "name") <- "package:stats"
+  fake_pkg$x <- 1L
+  expect_false(bayesim:::.is_shared_env(fake_pkg))
+
+  # Real namespaces and attached package environments are still shared.
+  expect_true(bayesim:::.is_shared_env(asNamespace("stats")))
+  expect_true(bayesim:::.is_shared_env(baseenv()))
+  expect_true(bayesim:::.is_shared_env(emptyenv()))
+  expect_false(bayesim:::.is_shared_env(parent.env(asNamespace("stats"))))
+})
