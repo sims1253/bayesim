@@ -147,7 +147,9 @@ mirai_backend <- function(n = NULL, ...) {
             out
           },
           close = function() {
-            for (task in tasks) mirai::stop_mirai(task)
+            for (task in tasks) {
+              mirai::stop_mirai(task)
+            }
             tasks <<- list()
             if (own) {
               mirai::daemons(0L, .compute = profile)
@@ -162,7 +164,12 @@ mirai_backend <- function(n = NULL, ...) {
 
 #' @export
 print.bayesim_backend <- function(x, ...) {
-  cat("<bayesim backend> ", x$name,
-      if (!is.null(x$n)) paste0(" (", x$n, " workers)"), "\n", sep = "")
+  cat(
+    "<bayesim backend> ",
+    x$name,
+    if (!is.null(x$n)) paste0(" (", x$n, " workers)"),
+    "\n",
+    sep = ""
+  )
   invisible(x)
 }

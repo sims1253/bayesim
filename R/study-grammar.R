@@ -456,29 +456,32 @@ print.bayesim_study_declaration <- function(x, ...) {
   }
   # Capture now, so that functions which cannot travel fail before any work.
   captured <- .sg_capture(study)
-  dependencies <- .sg_bind(c(
-    lapply(names(study$measures), function(id) {
-      data.frame(
-        stage = "per fit",
-        name = id,
-        needs = paste(study$measures[[id]]$needs, collapse = ", "),
-        stringsAsFactors = FALSE
-      )
-    }),
-    lapply(names(study$comparisons), function(id) {
-      x <- study$comparisons[[id]]
-      data.frame(
-        stage = if (length(x$needs)) {
-          "within dataset, before eviction"
-        } else {
-          "saved measurements"
-        },
-        name = id,
-        needs = paste(x$needs, collapse = ", "),
-        stringsAsFactors = FALSE
-      )
-    })
-  ), order = FALSE)
+  dependencies <- .sg_bind(
+    c(
+      lapply(names(study$measures), function(id) {
+        data.frame(
+          stage = "per fit",
+          name = id,
+          needs = paste(study$measures[[id]]$needs, collapse = ", "),
+          stringsAsFactors = FALSE
+        )
+      }),
+      lapply(names(study$comparisons), function(id) {
+        x <- study$comparisons[[id]]
+        data.frame(
+          stage = if (length(x$needs)) {
+            "within dataset, before eviction"
+          } else {
+            "saved measurements"
+          },
+          name = id,
+          needs = paste(x$needs, collapse = ", "),
+          stringsAsFactors = FALSE
+        )
+      })
+    ),
+    order = FALSE
+  )
   structure(
     list(
       study = study$name,

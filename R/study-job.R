@@ -240,7 +240,16 @@
   record <- paste0(job$fit_key, "-", job$mhash)
 
   if (identical(job$mode, "remeasure")) {
-    return(.job_remeasure(job, spec, cache, st, method, context, get_data, record))
+    return(.job_remeasure(
+      job,
+      spec,
+      cache,
+      st,
+      method,
+      context,
+      get_data,
+      record
+    ))
   }
 
   attempt_id <- .attempt_id()
@@ -262,14 +271,26 @@
     return(list(status = "failed", record = failed))
   }
   artifacts <- .job_extract(
-    job, spec, cache, method, context, fit$value, data[[1L]],
+    job,
+    spec,
+    cache,
+    method,
+    context,
+    fit$value,
+    data[[1L]],
     spec$required[spec$required != "data"]
   )
   rm(fit)
   measurements <- .job_measure(
-    job, spec, cache, context, list(),
+    job,
+    spec,
+    cache,
+    context,
+    list(),
     function(names) {
-      if ("data" %in% names) artifacts["data"] <<- list(get_data())
+      if ("data" %in% names) {
+        artifacts["data"] <<- list(get_data())
+      }
       artifacts[names]
     }
   )
@@ -278,7 +299,13 @@
     intersect(names(artifacts), c(spec$retention, spec$comparison_needs)),
     "data"
   )
-  files <- .job_publish_artifacts(st, spec, job$fit_key, attempt_id, artifacts[kept])$files
+  files <- .job_publish_artifacts(
+    st,
+    spec,
+    job$fit_key,
+    attempt_id,
+    artifacts[kept]
+  )$files
   attempt$warnings <- .job_warnings(cache, attempt$warnings)
   won <- .write_payload(
     list(
@@ -302,7 +329,16 @@
 # artifact that is not in the store is computed again: the fit runs again on
 # its own stream, which gives the same fit when the fit depends only on its
 # seed.
-.job_remeasure <- function(job, spec, cache, st, method, context, get_data, record) {
+.job_remeasure <- function(
+  job,
+  spec,
+  cache,
+  st,
+  method,
+  context,
+  get_data,
+  record
+) {
   olds <- lapply(job$old, function(r) .read_payload(.store_file(st, "fits", r)))
   olds <- Filter(function(o) identical(o$extract_id, method$extract_id), olds)
   if (!length(olds)) {
@@ -319,7 +355,9 @@
   for (o in olds) {
     for (name in names(o$measurements)) {
       current <- spec$cap$measures[[name]]
-      if (!is.null(current) && identical(o$measurements[[name]]$id, current$id)) {
+      if (
+        !is.null(current) && identical(o$measurements[[name]]$id, current$id)
+      ) {
         cached[[name]] <- o$measurements[[name]]
       }
     }
@@ -337,10 +375,22 @@
       got <- .job_stored_artifacts(st, spec, job$fit_key, canonical, names)
       missing <- setdiff(names, names(got))
       if (length(missing)) {
-        fresh <- .job_regenerate(job, spec, cache, method, context, get_data(), missing)
+        fresh <- .job_regenerate(
+          job,
+          spec,
+          cache,
+          method,
+          context,
+          get_data(),
+          missing
+        )
         publish <- intersect(missing, keep)
         fresh[publish] <- .job_publish_artifacts(
-          st, spec, job$fit_key, canonical, fresh[publish]
+          st,
+          spec,
+          job$fit_key,
+          canonical,
+          fresh[publish]
         )$artifacts
         got[missing] <- fresh[missing]
       }
@@ -349,7 +399,11 @@
     artifacts
   }
   measurements <- .job_measure(
-    job, spec, cache, context, cached,
+    job,
+    spec,
+    cache,
+    context,
+    cached,
     function(names) supply(names)[names]
   )
   # The record promises the retained artifacts and data. Put them in the
@@ -441,7 +495,11 @@
   attr(got, "transient") <- NULL
   if (length(promote)) {
     got[promote] <- .job_publish_artifacts(
-      st, spec, fit_key, attempt_id, got[promote]
+      st,
+      spec,
+      fit_key,
+      attempt_id,
+      got[promote]
     )$artifacts
   }
   got
@@ -460,7 +518,9 @@
       }
       # A comparison job may delete a transient artifact meanwhile.
       raw <- tryCatch(.read_raw(file), error = function(e) {
-        if (file.exists(file)) stop(e)
+        if (file.exists(file)) {
+          stop(e)
+        }
         NULL
       })
       if (!is.null(raw)) {
@@ -553,9 +613,13 @@
 # are those of these attempts, computed again when they are gone.
 .job_compare <- function(job, spec, cache) {
   st <- .job_store(spec)
-  files <- vapply(job$keys, function(key) {
-    .store_file(st, "comparisons", key)
-  }, character(1))
+  files <- vapply(
+    job$keys,
+    function(key) {
+      .store_file(st, "comparisons", key)
+    },
+    character(1)
+  )
   # Only the comparisons that the store lacks run, and only what they need
   # is loaded or computed.
   todo <- names(job$keys)[!vapply(files, .store_has, logical(1))]
@@ -573,7 +637,9 @@
   })
   ids <- vapply(records, function(r) r$attempt$id %||% "", character(1))
   if (!identical(ids, job$attempts)) {
-    cli::cli_abort("A record of dataset {.val {job$dataset_id}} changed while the run used it.")
+    cli::cli_abort(
+      "A record of dataset {.val {job$dataset_id}} changed while the run used it."
+    )
   }
   n <- length(job$records)
   status <- vapply(records, function(r) r$attempt$status, character(1))
@@ -602,13 +668,22 @@
       method <- spec$cap$methods[[midx]]
       mctx <- .job_method_context(context, spec, midx)
       fresh <- .job_regenerate(
-        job, spec, cache, method, mctx,
-        .job_data(job, context, spec, cache), missing
+        job,
+        spec,
+        cache,
+        method,
+        mctx,
+        .job_data(job, context, spec, cache),
+        missing
       )
       # Retained artifacts go back to the store; the others are not kept.
       publish <- intersect(missing, spec$retention)
       fresh[publish] <- .job_publish_artifacts(
-        st, spec, job$fit_keys[[i]], ids[[i]], fresh[publish]
+        st,
+        spec,
+        job$fit_keys[[i]],
+        ids[[i]],
+        fresh[publish]
       )$artifacts
       a[missing] <- fresh[missing]
     }
@@ -644,7 +719,8 @@
     lapply(names, function(name) {
       key <- job$fit_keys[[i]]
       attempt <- job$attempts[[i]]
-      kept <- name %in% spec$retention &&
+      kept <- name %in%
+        spec$retention &&
         !.store_has(.artifact_file(st, "artifacts", key, attempt, name))
       if (!kept) .artifact_file(st, "transient", key, attempt, name)
     })
@@ -724,7 +800,11 @@
     return(frames[[1L]])
   }
   columns <- names(frames[[1L]])
-  same <- all(vapply(frames, function(f) identical(names(f), columns), logical(1)))
+  same <- all(vapply(
+    frames,
+    function(f) identical(names(f), columns),
+    logical(1)
+  ))
   if (!same) {
     return(do.call(vctrs::vec_rbind, unname(frames)))
   }
@@ -781,7 +861,8 @@
       first <- which(in_group)[1L]
       rows <- if (nrow(results)) {
         results[
-          result_pair %in% paste(members$dataset_id, members$method_id, sep = "/"),
+          result_pair %in%
+            paste(members$dataset_id, members$method_id, sep = "/"),
           ,
           drop = FALSE
         ]
@@ -813,7 +894,12 @@
         c(
           stream,
           name,
-          paste(names(group_values), vapply(group_values, format, character(1)), sep = "=", collapse = "\r")
+          paste(
+            names(group_values),
+            vapply(group_values, format, character(1)),
+            sep = "=",
+            collapse = "\r"
+          )
         ),
         spec$compute,
         results = rows,

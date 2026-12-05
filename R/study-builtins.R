@@ -50,7 +50,12 @@ prior_draws <- function(prior, simulate) {
 #' @return A `bayesim_study_method` with the artifact `draws`, a matrix with
 #'   one column per coefficient.
 #' @export
-conjugate_lm <- function(prior_mean = 0, prior_sd = 1, sigma = 1, draws = 1000) {
+conjugate_lm <- function(
+  prior_mean = 0,
+  prior_sd = 1,
+  sigma = 1,
+  draws = 1000
+) {
   study_method(
     fit = function(data, context) {
       s <- context$settings
@@ -61,7 +66,9 @@ conjugate_lm <- function(prior_mean = 0, prior_sd = 1, sigma = 1, draws = 1000) 
       }
       precision <- crossprod(X) / s$sigma^2 + diag(1 / s$prior_sd^2, ncol(X))
       cov <- chol2inv(chol(precision))
-      mean <- drop(cov %*% (crossprod(X, y) / s$sigma^2 + s$prior_mean / s$prior_sd^2))
+      mean <- drop(
+        cov %*% (crossprod(X, y) / s$sigma^2 + s$prior_mean / s$prior_sd^2)
+      )
       dimnames(cov) <- list(colnames(X), colnames(X))
       list(mean = stats::setNames(mean, colnames(X)), cov = cov)
     },
@@ -120,7 +127,11 @@ conjugate_lm <- function(prior_mean = 0, prior_sd = 1, sigma = 1, draws = 1000) 
   if (!length(target)) {
     stop("The draws and the truth share no parameter names.")
   }
-  list(draws = draws[, target, drop = FALSE], truth = truth[target], target = target)
+  list(
+    draws = draws[, target, drop = FALSE],
+    truth = truth[target],
+    target = target
+  )
 }
 
 .builtin_measure <- function(f, summary = "mean") {

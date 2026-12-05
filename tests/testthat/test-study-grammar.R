@@ -153,7 +153,10 @@ test_that("saved draws support additional measurements without refitting", {
   again <- run_study(s, 1, path = dropped_path)
   interval <- function(run) {
     m <- run$measurements
-    m[m$measurement == "interval90" & m$replicate == 1, c("method_id", "lower", "upper")]
+    m[
+      m$measurement == "interval90" & m$replicate == 1,
+      c("method_id", "lower", "upper")
+    ]
   }
   expect_equal(interval(again), interval(later), ignore_attr = TRUE)
 })
@@ -429,23 +432,41 @@ test_that("a condition field or method setting named id is an error (#110)", {
   s <- with_methods(s, m = study_method(function(data, context) mean(data)))
   expect_error(plan_study(s, 1), "condition_id")
 
-  s <- study("ids", data.frame(condition_id = "a"), function(condition, context) rnorm(3))
+  s <- study(
+    "ids",
+    data.frame(condition_id = "a"),
+    function(condition, context) rnorm(3)
+  )
   s <- with_methods(
     s,
-    m = study_method(function(data, context) mean(data), settings = list(id = 3))
+    m = study_method(
+      function(data, context) mean(data),
+      settings = list(id = 3)
+    )
   )
   expect_error(plan_study(s, 1), "method_id")
 
-  s <- study("ids", data.frame(condition_id = "a", n = 3L), function(condition, context) rnorm(3))
+  s <- study(
+    "ids",
+    data.frame(condition_id = "a", n = 3L),
+    function(condition, context) rnorm(3)
+  )
   s <- with_methods(
     s,
-    m = study_method(function(data, context) list(m = mean(data)),
-                     settings = list(scale = 2)),
+    m = study_method(
+      function(data, context) list(m = mean(data)),
+      settings = list(scale = 2)
+    ),
     n = study_method(function(data, context) list(m = mean(data)))
   )
-  s <- with_measure(s, "m", function(artifacts, context) {
-    data.frame(value = artifacts$fit$m)
-  }, needs = "fit")
+  s <- with_measure(
+    s,
+    "m",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$m)
+    },
+    needs = "fit"
+  )
   run <- run_study(s, 1)
   expect_setequal(run$measurements$condition_id, "a")
   expect_setequal(run$measurements$method_id, c("m", "n"))

@@ -29,11 +29,21 @@ if (!requireNamespace("devtools", quietly = TRUE)) {
 devtools::load_all(quiet = TRUE)
 
 timing_study <- function() {
-  s <- study("timing", data.frame(condition_id = "a", n = 5L),
-             function(condition, context) rnorm(condition$n))
-  s <- with_methods(s, m = study_method(function(data, context) list(mu = mean(data))))
-  with_measure(s, "mu", function(artifacts, context) data.frame(value = artifacts$fit$mu),
-               needs = "fit")
+  s <- study(
+    "timing",
+    data.frame(condition_id = "a", n = 5L),
+    function(condition, context) rnorm(condition$n)
+  )
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) list(mu = mean(data)))
+  )
+  with_measure(
+    s,
+    "mu",
+    function(artifacts, context) data.frame(value = artifacts$fit$mu),
+    needs = "fit"
+  )
 }
 
 cpu <- function(t) t[["user.self"]] + t[["sys.self"]]
@@ -43,9 +53,13 @@ bench_resume <- function(n = 5000) {
   on.exit(unlink(path, recursive = TRUE))
   s <- timing_study()
   run_study(s, n, path = path, progress = FALSE)
-  elapsed <- vapply(1:3, function(i) {
-    system.time(run_study(s, n, path = path, progress = FALSE))[["elapsed"]]
-  }, numeric(1))
+  elapsed <- vapply(
+    1:3,
+    function(i) {
+      system.time(run_study(s, n, path = path, progress = FALSE))[["elapsed"]]
+    },
+    numeric(1)
+  )
   value <- min(elapsed)
   data.frame(
     measurement = "resume",
@@ -60,23 +74,44 @@ bench_resume <- function(n = 5000) {
 bench_overhead <- function(sizes = c(500, 5000)) {
   s <- timing_study()
   user_cpu <- function(n) {
-    cpu(system.time(for (i in seq_len(n)) {
-      data <- s$generate(s$conditions[1, ], list())
-      fit <- s$methods$m$fit(data, list())
-      s$measures$mu$compute(list(fit = fit), list())
-    }))
+    cpu(system.time(
+      for (i in seq_len(n)) {
+        data <- s$generate(s$conditions[1, ], list())
+        fit <- s$methods$m$fit(data, list())
+        s$measures$mu$compute(list(fit = fit), list())
+      }
+    ))
   }
-  ms <- vapply(sizes, function(n) {
-    min(vapply(1:2, function(i) {
-      path <- tempfile()
-      on.exit(unlink(path, recursive = TRUE))
-      engine <- cpu(system.time(run_study(s, n, path = path, progress = FALSE)))
-      1000 * (engine - user_cpu(n)) / n
-    }, numeric(1)))
-  }, numeric(1))
+  ms <- vapply(
+    sizes,
+    function(n) {
+      min(vapply(
+        1:2,
+        function(i) {
+          path <- tempfile()
+          on.exit(unlink(path, recursive = TRUE))
+          engine <- cpu(system.time(run_study(
+            s,
+            n,
+            path = path,
+            progress = FALSE
+          )))
+          1000 * (engine - user_cpu(n)) / n
+        },
+        numeric(1)
+      ))
+    },
+    numeric(1)
+  )
   data.frame(
     measurement = "overhead",
-    value = sprintf("%.2f ms per job at %d, %.2f ms at %d", ms[1], sizes[1], ms[2], sizes[2]),
+    value = sprintf(
+      "%.2f ms per job at %d, %.2f ms at %d",
+      ms[1],
+      sizes[1],
+      ms[2],
+      sizes[2]
+    ),
     limit = "under 2 ms; second under 1.5 x first + 0.25",
     pass = max(ms) < 2 && ms[2] < 1.5 * ms[1] + 0.25
   )
@@ -95,17 +130,30 @@ bench_overhead <- function(sizes = c(500, 5000)) {
 # counts only, which give the same verdict on any machine.
 bench_growth <- function(sizes = c(500, 5000)) {
   s <- timing_study()
-  per_job <- vapply(sizes, function(n) {
-    min(vapply(1:2, function(i) {
-      path <- tempfile()
-      on.exit(unlink(path, recursive = TRUE))
-      cpu(system.time(run_study(s, n, path = path, progress = FALSE))) / n
-    }, numeric(1)))
-  }, numeric(1))
+  per_job <- vapply(
+    sizes,
+    function(n) {
+      min(vapply(
+        1:2,
+        function(i) {
+          path <- tempfile()
+          on.exit(unlink(path, recursive = TRUE))
+          cpu(system.time(run_study(s, n, path = path, progress = FALSE))) / n
+        },
+        numeric(1)
+      ))
+    },
+    numeric(1)
+  )
   ratio <- per_job[2] / per_job[1]
   data.frame(
     measurement = "growth",
-    value = sprintf("CPU time per job at %d is %.2f x the time at %d", sizes[2], ratio, sizes[1]),
+    value = sprintf(
+      "CPU time per job at %d is %.2f x the time at %d",
+      sizes[2],
+      ratio,
+      sizes[1]
+    ),
     limit = "under 3 x",
     pass = ratio < 3
   )
@@ -114,12 +162,18 @@ bench_growth <- function(sizes = c(500, 5000)) {
 bench_straggle <- function(unit = 0.2, workers = 4) {
   duration <- rep(unit, 40)
   duration[c(5, 15, 25)] <- 10 * unit
-  s <- study("straggle", data.frame(condition_id = "a"),
-             function(condition, context) context$replicate)
-  s <- with_methods(s, m = study_method(function(data, context) {
-    Sys.sleep(duration[[data]])
-    list()
-  }))
+  s <- study(
+    "straggle",
+    data.frame(condition_id = "a"),
+    function(condition, context) context$replicate
+  )
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) {
+      Sys.sleep(duration[[data]])
+      list()
+    })
+  )
   mirai::daemons(workers, .compute = "default")
   on.exit(mirai::daemons(0, .compute = "default"))
   # Warm the daemons, so that only scheduling counts.
@@ -130,13 +184,23 @@ bench_straggle <- function(unit = 0.2, workers = 4) {
   ideal <- max(sum(duration) / workers, max(duration))
   data.frame(
     measurement = "straggle",
-    value = sprintf("%.2f s against an ideal of %.2f s (%.2fx)", wall, ideal, wall / ideal),
+    value = sprintf(
+      "%.2f s against an ideal of %.2f s (%.2fx)",
+      wall,
+      ideal,
+      wall / ideal
+    ),
     limit = "under 1.2 x ideal",
     pass = wall < 1.2 * ideal
   )
 }
 
-results <- rbind(bench_resume(), bench_overhead(), bench_growth(), bench_straggle())
+results <- rbind(
+  bench_resume(),
+  bench_overhead(),
+  bench_growth(),
+  bench_straggle()
+)
 print(results, right = FALSE, row.names = FALSE)
 if (!all(results$pass)) {
   quit(status = 1)

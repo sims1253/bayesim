@@ -123,7 +123,13 @@ evaluate_replicate <- function(
   }
   st <- .store_open(root)
   setup$spec$root <- st$root
-  exec <- .sg_execute(setup, st, sequential_backend(), retry = FALSE, progress = FALSE)
+  exec <- .sg_execute(
+    setup,
+    st,
+    sequential_backend(),
+    retry = FALSE,
+    progress = FALSE
+  )
   run <- .sg_collect(setup, st, exec, study, saved = FALSE)
   run[c("attempts", "measurements", "comparisons")]
 }
@@ -149,7 +155,11 @@ assess_study <- function(run, policy = NULL) {
     cli::cli_abort("{.arg run} must be a {.fn run_study} result.")
   }
   rows <- run$measurements
-  keep <- if (is.null(policy)) rep(TRUE, nrow(rows)) else policy(rows, run$attempts)
+  keep <- if (is.null(policy)) {
+    rep(TRUE, nrow(rows))
+  } else {
+    policy(rows, run$attempts)
+  }
   if (!is.logical(keep) || length(keep) != nrow(rows) || anyNA(keep)) {
     cli::cli_abort(
       "{.arg policy} must return one nonmissing logical value per measurement row."
@@ -224,7 +234,11 @@ assess_study <- function(run, policy = NULL) {
     length(cidx)
   )
   measure_text <- paste(
-    .radix_sort(paste(names(cap$measures), vapply(cap$measures, `[[`, "", "id"), sep = ":")),
+    .radix_sort(paste(
+      names(cap$measures),
+      vapply(cap$measures, `[[`, "", "id"),
+      sep = ":"
+    )),
     collapse = ","
   )
   fit_ids <- vapply(cap$methods, `[[`, "", "fit_id")
@@ -273,12 +287,21 @@ assess_study <- function(run, policy = NULL) {
     ),
     required = cap$required,
     retention = cap$retention,
-    comparison_needs = unique(unlist(lapply(raw, `[[`, "needs"), use.names = FALSE)),
+    comparison_needs = unique(unlist(
+      lapply(raw, `[[`, "needs"),
+      use.names = FALSE
+    )),
     raw_comparisons = names(raw),
     raw_ids = vapply(raw, `[[`, "", "id"),
     compress = cap$compress
   )
-  list(plan = plan, spec = spec, datasets = datasets, fits = fits, mhash = mhash)
+  list(
+    plan = plan,
+    spec = spec,
+    datasets = datasets,
+    fits = fits,
+    mhash = mhash
+  )
 }
 
 .sg_restrict <- function(setup, d) {
@@ -432,7 +455,12 @@ assess_study <- function(run, policy = NULL) {
   compare_job <- function(d) {
     rows <- which(fits$didx == d)
     attempts <- attempt_ids(rows)
-    keys <- .sg_compare_keys(setup, datasets$dataset_id[[d]], records[rows], attempts)
+    keys <- .sg_compare_keys(
+      setup,
+      datasets$dataset_id[[d]],
+      records[rows],
+      attempts
+    )
     keys <- keys[!keys %in% done_comparisons]
     if (!length(keys)) {
       return(NULL)
@@ -500,13 +528,20 @@ assess_study <- function(run, policy = NULL) {
     if (job$kind == "prepare") {
       blocked[[job$cidx]] <<- FALSE
       if (length(waiting[[job$cidx]])) {
-        queue <<- c(waiting[[job$cidx]], queue[seq.int(qpos, length.out = length(queue) - qpos + 1L)])
+        queue <<- c(
+          waiting[[job$cidx]],
+          queue[seq.int(qpos, length.out = length(queue) - qpos + 1L)]
+        )
         qpos <<- 1L
         waiting[job$cidx] <<- list(NULL)
       }
     } else if (job$kind == "fit") {
       records[[job$i]] <<- result$record
-      payloads[[job$i]] <<- .read_payload(.store_file(st, "fits", result$record))
+      payloads[[job$i]] <<- .read_payload(.store_file(
+        st,
+        "fits",
+        result$record
+      ))
       d <- fits$didx[[job$i]]
       pending[[d]] <<- pending[[d]] - 1L
       if (has_raw && pending[[d]] == 0L) {
@@ -571,13 +606,20 @@ assess_study <- function(run, policy = NULL) {
       inflight[[res$id]] <- NULL
       value <- res$value
       if (!is.list(value) || is.null(value$kind)) {
-        value <- list(error = list(
-          message = paste("The worker failed:", paste(format(value), collapse = " ")),
-          stage = job$kind,
-          condition_id = spec$condition_ids[[job$cidx]],
-          replicate = job$replicate,
-          method_id = if (!is.null(job$midx) && job$kind == "fit") spec$method_ids[[job$midx]]
-        ))
+        value <- list(
+          error = list(
+            message = paste(
+              "The worker failed:",
+              paste(format(value), collapse = " ")
+            ),
+            stage = job$kind,
+            condition_id = spec$condition_ids[[job$cidx]],
+            replicate = job$replicate,
+            method_id = if (!is.null(job$midx) && job$kind == "fit") {
+              spec$method_ids[[job$midx]]
+            }
+          )
+        )
       }
       if (!is.null(value$error)) {
         .sg_stage_error(value$error)
@@ -597,7 +639,9 @@ assess_study <- function(run, policy = NULL) {
       }
     }
   }
-  if (!is.null(pb)) cli::cli_progress_done(id = pb)
+  if (!is.null(pb)) {
+    cli::cli_progress_done(id = pb)
+  }
   if (warned > 0L) {
     cli::cli_warn(
       "{warned} job{?s} raised warnings. See the {.field warnings} column of {.code attempts}."
@@ -619,7 +663,10 @@ assess_study <- function(run, policy = NULL) {
   )
   msg <- e$message
   cli::cli_abort(
-    c("{msg}", i = "Stage {.field {e$stage}}{if (length(where)) paste0(', ', paste(where, collapse = ', ')) else ''}."),
+    c(
+      "{msg}",
+      i = "Stage {.field {e$stage}}{if (length(where)) paste0(', ', paste(where, collapse = ', ')) else ''}."
+    ),
     class = "bayesim_study_error",
     call = NULL
   )
@@ -637,7 +684,11 @@ assess_study <- function(run, policy = NULL) {
   fits <- setup$fits
   payloads <- exec$payloads
   records <- exec$records
-  attempt_ids <- vapply(payloads, function(p) p$attempt$id %||% "", character(1))
+  attempt_ids <- vapply(
+    payloads,
+    function(p) p$attempt$id %||% "",
+    character(1)
+  )
   ix <- list(
     dataset_id = datasets$dataset_id[fits$didx],
     cidx = datasets$cidx[fits$didx],
@@ -659,7 +710,10 @@ assess_study <- function(run, policy = NULL) {
     for (d in seq_len(nrow(datasets))) {
       rows <- which(fits$didx == d)
       keys <- .sg_compare_keys(
-        setup, datasets$dataset_id[[d]], records[rows], attempt_ids[rows]
+        setup,
+        datasets$dataset_id[[d]],
+        records[rows],
+        attempt_ids[rows]
       )
       for (k in keys) {
         comparisons[[length(comparisons) + 1L]] <- .read_payload(
@@ -706,10 +760,17 @@ assess_study <- function(run, policy = NULL) {
 print.bayesim_study_run <- function(x, ...) {
   failed <- sum(x$attempts$status == "failed")
   cat(
-    "<study run> ", x$study$name, ": ",
-    nrow(x$attempts), " attempts (", failed, " failed), ",
-    nrow(x$measurements), " measurement rows, ",
-    nrow(x$comparisons), " comparison rows\n",
+    "<study run> ",
+    x$study$name,
+    ": ",
+    nrow(x$attempts),
+    " attempts (",
+    failed,
+    " failed), ",
+    nrow(x$measurements),
+    " measurement rows, ",
+    nrow(x$comparisons),
+    " comparison rows\n",
     sep = ""
   )
   invisible(x)

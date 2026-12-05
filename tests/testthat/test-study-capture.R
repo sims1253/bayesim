@@ -12,7 +12,11 @@ returning <- function(x) {
 }
 
 one_method <- function(fit) {
-  s <- study("capture", data.frame(condition_id = "a"), function(condition, context) 1)
+  s <- study(
+    "capture",
+    data.frame(condition_id = "a"),
+    function(condition, context) 1
+  )
   with_methods(s, m = study_method(fit))
 }
 
@@ -41,7 +45,10 @@ test_that("an S4 object counts with its data part", {
 test_that("the order of attributes is part of the identity", {
   ab <- structure(1, a = 1, b = 2)
   ba <- structure(1, b = 2, a = 1)
-  expect_false(identical(identity_of(returning(ab)), identity_of(returning(ba))))
+  expect_false(identical(
+    identity_of(returning(ab)),
+    identity_of(returning(ba))
+  ))
 })
 
 test_that("planning refuses an active binding and names it and the callback", {
@@ -71,19 +78,28 @@ test_that("planning refuses a promise that is not forced and names it and the ca
     force(k)
     function(data, context) list(k = k)
   }
-  expect_s3_class(plan_study(one_method(make_forced(1)), 1), "bayesim_study_plan")
+  expect_s3_class(
+    plan_study(one_method(make_forced(1)), 1),
+    "bayesim_study_plan"
+  )
 })
 
 test_that("the refusal of a promise tells the user to force the factory argument", {
   make <- function(k) function(data, context) list(k = k)
   fits <- list()
-  for (k in 1:3) fits[[k]] <- make(k)
+  for (k in 1:3) {
+    fits[[k]] <- make(k)
+  }
   # Forcing at planning would give every fit k = 3.
   err <- tryCatch(plan_study(one_method(fits[[1]]), 1), error = identity)
   msg <- cli::ansi_strip(conditionMessage(err))
   expect_match(msg, "Method \"m\" (fit) captures `k`", fixed = TRUE)
   expect_match(msg, "reads `k` when the callback first runs", fixed = TRUE)
-  expect_match(msg, "Call `force(k)` in the function that makes the callback.", fixed = TRUE)
+  expect_match(
+    msg,
+    "Call `force(k)` in the function that makes the callback.",
+    fixed = TRUE
+  )
 })
 
 test_that("planning takes a promise of a quoted value, as do.call() and callr pass it", {
@@ -145,34 +161,50 @@ test_that("a closure in a list travels with what it reads", {
 test_that("keys and column orders do not depend on the collation locale", {
   skip_if_not_installed("callr")
   in_locale <- function(locale) {
-    callr::r(function() {
-      B <- 1
-      a <- 2
-      `_z` <- 3
-      Z <- 4
-      reads <- function() c(B, a, `_z`, Z)
-      s <- bayesim::study(
-        "locale",
-        data.frame(condition_id = "c", B = 1, a = 2),
-        function(condition, context) reads()
-      )
-      s <- bayesim::with_methods(s, m = bayesim::study_method(
-        function(data, context) list(v = data),
-        settings = list(B = 1, a = 2)
-      ))
-      s <- bayesim::with_measure(s, "B", function(artifacts, context) {
-        data.frame(value = 1)
-      }, needs = "fit")
-      s <- bayesim::with_measure(s, "a", function(artifacts, context) {
-        data.frame(value = 2)
-      }, needs = "fit")
-      setup <- bayesim:::.sg_setup(s, 1, 1)
-      run <- bayesim::run_study(s, 1)
-      list(
-        keys = c(setup$datasets$dataset_id, setup$fits$record),
-        columns = names(run$measurements)
-      )
-    }, env = c(callr::rcmd_safe_env(), LC_ALL = locale))
+    callr::r(
+      function() {
+        B <- 1
+        a <- 2
+        `_z` <- 3
+        Z <- 4
+        reads <- function() c(B, a, `_z`, Z)
+        s <- bayesim::study(
+          "locale",
+          data.frame(condition_id = "c", B = 1, a = 2),
+          function(condition, context) reads()
+        )
+        s <- bayesim::with_methods(
+          s,
+          m = bayesim::study_method(
+            function(data, context) list(v = data),
+            settings = list(B = 1, a = 2)
+          )
+        )
+        s <- bayesim::with_measure(
+          s,
+          "B",
+          function(artifacts, context) {
+            data.frame(value = 1)
+          },
+          needs = "fit"
+        )
+        s <- bayesim::with_measure(
+          s,
+          "a",
+          function(artifacts, context) {
+            data.frame(value = 2)
+          },
+          needs = "fit"
+        )
+        setup <- bayesim:::.sg_setup(s, 1, 1)
+        run <- bayesim::run_study(s, 1)
+        list(
+          keys = c(setup$datasets$dataset_id, setup$fits$record),
+          columns = names(run$measurements)
+        )
+      },
+      env = c(callr::rcmd_safe_env(), LC_ALL = locale)
+    )
   }
   expect_identical(in_locale("C.UTF-8"), in_locale("C"))
 })
@@ -210,7 +242,10 @@ test_that("planning refuses the dots of an enclosing function", {
 test_that("the name after $ or @ and both sides of :: are not variables", {
   # `x` is a promise that would fail; the fit never reads it.
   make <- function(x) function(data, context) data$x
-  expect_s3_class(plan_study(one_method(make(stop("unused"))), 1), "bayesim_study_plan")
+  expect_s3_class(
+    plan_study(one_method(make(stop("unused"))), 1),
+    "bayesim_study_plan"
+  )
   # A field name that matches a variable of the factory does not count.
   field <- function(x) {
     force(x)
@@ -239,8 +274,14 @@ test_that("the field of a replacement is not a variable, its object is", {
     }
   }
   # `fld` is never forced and never read.
-  expect_identical(transport(make(list(a = 2), stop("unused")))(), list(a = 2, fld = 1))
-  expect_false(identical(identity_of(make(list(a = 2))), identity_of(make(list(a = 3)))))
+  expect_identical(
+    transport(make(list(a = 2), stop("unused")))(),
+    list(a = 2, fld = 1)
+  )
+  expect_false(identical(
+    identity_of(make(list(a = 2))),
+    identity_of(make(list(a = 3)))
+  ))
 })
 
 test_that("argument names and formal names are not variables", {
@@ -278,16 +319,30 @@ test_that("an accepted promise is its value on every backend", {
   # The callback inspects its factory's promise. The capture replaces the
   # promise by its value, so the sequential backend, which runs the
   # captured callback, and a fresh process see the same value.
-  make <- function(x) function(data, context) {
-    list(v = substitute(x, parent.env(environment())))
+  make <- function(x) {
+    function(data, context) {
+      list(v = substitute(x, parent.env(environment())))
+    }
   }
   fit <- do.call(make, list(5), quote = TRUE)
-  s <- study("promise", data.frame(condition_id = "a"), function(condition, context) 1)
+  s <- study(
+    "promise",
+    data.frame(condition_id = "a"),
+    function(condition, context) 1
+  )
   s <- with_methods(s, m = study_method(fit))
-  s <- with_measure(s, "v", function(artifacts, context) {
-    data.frame(value = artifacts$fit$v)
-  }, needs = "fit")
-  expect_equal(run_study(s, 1, backend = sequential_backend())$measurements$value, 5)
+  s <- with_measure(
+    s,
+    "v",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$v)
+    },
+    needs = "fit"
+  )
+  expect_equal(
+    run_study(s, 1, backend = sequential_backend())$measurements$value,
+    5
+  )
   expect_identical(on_worker(transport(fit), NULL, NULL)$v, 5)
 })
 
@@ -296,7 +351,9 @@ test_that("an accepted promise is its value on every backend", {
 test_that("a closure in a pairlist travels with what it reads", {
   skip_if_not_installed("callr")
   local_globals(x = 5)
-  local_globals(p = in_global(pairlist(fn = function() x, gap = quote(expr = ))))
+  local_globals(
+    p = in_global(pairlist(fn = function() x, gap = quote(expr = )))
+  )
   fit <- in_global(function(data, context) list(v = p$fn()))
   expect_equal(on_worker(transport(fit), NULL, NULL)$v, 5)
   # The missing entry stays.
@@ -342,30 +399,72 @@ test_that("capture handles POSIXlt values in settings and callbacks without over
   cap <- bayesim:::.capture(lt, "Method \"m\"", "settings")
   expect_identical(cap$value, lt)
   expect_type(cap$id, "character")
-  s <- study("posixlt", data.frame(condition_id = "a"), function(condition, context) lt)
-  s <- with_methods(s, m = study_method(
-    function(data, context) list(t = data, s = context$settings$t),
-    settings = list(t = lt)
-  ))
-  s <- with_measure(s, "ok", function(artifacts, context) {
-    data.frame(value = as.numeric(identical(artifacts$fit$t, artifacts$fit$s)))
-  }, needs = "fit")
-  expect_equal(run_study(s, 1, backend = sequential_backend())$measurements$value, 1)
+  s <- study(
+    "posixlt",
+    data.frame(condition_id = "a"),
+    function(condition, context) lt
+  )
+  s <- with_methods(
+    s,
+    m = study_method(
+      function(data, context) list(t = data, s = context$settings$t),
+      settings = list(t = lt)
+    )
+  )
+  s <- with_measure(
+    s,
+    "ok",
+    function(artifacts, context) {
+      data.frame(
+        value = as.numeric(identical(artifacts$fit$t, artifacts$fit$s))
+      )
+    },
+    needs = "fit"
+  )
+  expect_equal(
+    run_study(s, 1, backend = sequential_backend())$measurements$value,
+    1
+  )
 })
 
 test_that("capture inspects list/call/pairlist parts without S3 dispatch", {
   e <- new.env(parent = baseenv())
   e$x <- 1L
-  x <- structure(list(secret = e, ptr = new("externalptr")), class = "bayesim_hidden_s39")
-  registerS3method("as.list", "bayesim_hidden_s39", function(x, ...) list(), envir = globalenv())
-  registerS3method("[[", "bayesim_hidden_s39", function(x, i, ...) NULL, envir = globalenv())
-  registerS3method("length", "bayesim_hidden_s39", function(x) 0L, envir = globalenv())
-  registerS3method("names", "bayesim_hidden_s39", function(x) character(), envir = globalenv())
+  x <- structure(
+    list(secret = e, ptr = new("externalptr")),
+    class = "bayesim_hidden_s39"
+  )
+  registerS3method(
+    "as.list",
+    "bayesim_hidden_s39",
+    function(x, ...) list(),
+    envir = globalenv()
+  )
+  registerS3method(
+    "[[",
+    "bayesim_hidden_s39",
+    function(x, i, ...) NULL,
+    envir = globalenv()
+  )
+  registerS3method(
+    "length",
+    "bayesim_hidden_s39",
+    function(x) 0L,
+    envir = globalenv()
+  )
+  registerS3method(
+    "names",
+    "bayesim_hidden_s39",
+    function(x) character(),
+    envir = globalenv()
+  )
   withr::defer({
     tbl <- get(".__S3MethodsTable__.", envir = baseenv())
     for (m in c("as.list", "[[", "length", "names")) {
       nm <- paste0(m, ".bayesim_hidden_s39")
-      if (exists(nm, envir = globalenv(), inherits = FALSE)) rm(list = nm, envir = globalenv())
+      if (exists(nm, envir = globalenv(), inherits = FALSE)) {
+        rm(list = nm, envir = globalenv())
+      }
       if (exists(nm, envir = tbl, inherits = FALSE)) rm(list = nm, envir = tbl)
     }
   })
@@ -435,7 +534,13 @@ test_that("recursive closure copies are finalized with captured attributes and f
   e <- new.env(parent = baseenv())
   payload <- new.env(parent = baseenv())
   payload$x <- 1L
-  f <- eval(quote(function(p = NULL) { wrapped; self }), e)
+  f <- eval(
+    quote(function(p = NULL) {
+      wrapped
+      self
+    }),
+    e
+  )
   formals(f) <- list(p = payload)
   attr(f, "payload") <- payload
   e$self <- f
@@ -492,7 +597,10 @@ test_that("private environments named imports:* or package:* are not treated as 
   attr(e2, "name") <- "imports:xyz"
   e2$x <- 2L
   expect_false(bayesim:::.is_shared_env(e1))
-  expect_false(identical(identity_of(returning(e1)), identity_of(returning(e2))))
+  expect_false(identical(
+    identity_of(returning(e1)),
+    identity_of(returning(e2))
+  ))
   cap <- bayesim:::.capture(e1, "e1", "e1")
   expect_false(identical(cap$value, e1))
   expect_identical(cap$value$x, 1L)
@@ -539,8 +647,11 @@ test_that("capture preserves environment and binding locks and counts them in id
 
   # R6 default instance preserves its environment lock and unlocked fields.
   skip_if_not_installed("R6")
-  cls <- R6::R6Class("BayesimLockTest", public = list(v = 1L, get = function() self$v),
-                     parent_env = globalenv())
+  cls <- R6::R6Class(
+    "BayesimLockTest",
+    public = list(v = 1L, get = function() self$v),
+    parent_env = globalenv()
+  )
   obj <- cls$new()
   expect_true(environmentIsLocked(obj))
   cap_r6 <- bayesim:::.capture(obj, "r6", "obj")
@@ -557,7 +668,10 @@ test_that("capture handles cyclic environment attributes without stack overflow"
   attr(e, "self") <- e
   cap <- bayesim:::.capture(e, "cyc", "e")
   expect_false(identical(rlang::obj_address(cap$value), rlang::obj_address(e)))
-  expect_identical(rlang::obj_address(attr(cap$value, "self")), rlang::obj_address(cap$value))
+  expect_identical(
+    rlang::obj_address(attr(cap$value, "self")),
+    rlang::obj_address(cap$value)
+  )
   expect_identical(cap$value$v, 1L)
   expect_type(cap$id, "character")
 })
@@ -582,10 +696,14 @@ test_that("active or lazy quote/:: bindings are never evaluated when checking qu
   make <- function(k) function(data, context) list(k = k)
   calls <- 0L
   fit <- local({
-    makeActiveBinding("quote", function() {
-      calls <<- calls + 1L
-      if (calls == 1L) base::quote else function(x) 999L
-    }, environment())
+    makeActiveBinding(
+      "quote",
+      function() {
+        calls <<- calls + 1L
+        if (calls == 1L) base::quote else function(x) 999L
+      },
+      environment()
+    )
     make(quote(1L))
   })
   expect_error(plan_study(one_method(fit), 1), "not forced")
@@ -646,7 +764,12 @@ test_that("enclosing dots detection respects syntax exclusions and inspects clos
   )
 
   # Nested function default referencing enclosing `..1` MUST be refused.
-  make_nested <- function(...) function() { g <- function(x = ..1) x; g() }
+  make_nested <- function(...) {
+    function() {
+      g <- function(x = ..1) x
+      g()
+    }
+  }
   expect_error(
     bayesim:::.capture_function(make_nested(1L), "f"),
     "enclosing function"
@@ -667,10 +790,14 @@ test_that("attached search-path active bindings are refused without evaluating t
     if (env_name %in% search()) detach(env_name, character.only = TRUE)
   })
   attached <- as.environment(env_name)
-  makeActiveBinding("s51_secret", function() {
-    reads <<- reads + 1L
-    42L
-  }, attached)
+  makeActiveBinding(
+    "s51_secret",
+    function() {
+      reads <<- reads + 1L
+      42L
+    },
+    attached
+  )
 
   f <- eval(quote(function() s51_secret), envir = globalenv())
   expect_error(
@@ -758,23 +885,40 @@ test_that("classed calls do not trigger S3 dispatch in quote() promise check or 
   as_list_hits <- 0L
   sub_hits <- 0L
   cls <- "bayesim_s55_review_call"
-  registerS3method("length", cls, function(x) {
-    len_hits <<- len_hits + 1L
-    0L
-  }, envir = globalenv())
-  registerS3method("as.list", cls, function(x, ...) {
-    as_list_hits <<- as_list_hits + 1L
-    list()
-  }, envir = globalenv())
-  registerS3method("[[", cls, function(x, i, ...) {
-    sub_hits <<- sub_hits + 1L
-    NULL
-  }, envir = globalenv())
+  registerS3method(
+    "length",
+    cls,
+    function(x) {
+      len_hits <<- len_hits + 1L
+      0L
+    },
+    envir = globalenv()
+  )
+  registerS3method(
+    "as.list",
+    cls,
+    function(x, ...) {
+      as_list_hits <<- as_list_hits + 1L
+      list()
+    },
+    envir = globalenv()
+  )
+  registerS3method(
+    "[[",
+    cls,
+    function(x, i, ...) {
+      sub_hits <<- sub_hits + 1L
+      NULL
+    },
+    envir = globalenv()
+  )
   withr::defer({
     tbl <- get(".__S3MethodsTable__.", envir = baseenv())
     for (m in c("length", "as.list", "[[")) {
       nm <- paste0(m, ".", cls)
-      if (exists(nm, envir = globalenv(), inherits = FALSE)) rm(list = nm, envir = globalenv())
+      if (exists(nm, envir = globalenv(), inherits = FALSE)) {
+        rm(list = nm, envir = globalenv())
+      }
       if (exists(nm, envir = tbl, inherits = FALSE)) rm(list = nm, envir = tbl)
     }
   })
@@ -811,7 +955,10 @@ test_that("closure recursion through enclosing environment attributes resolves t
   cap <- bayesim:::.capture_function(f, "f")
   back <- cap$fn()
   expect_identical(rlang::obj_address(back), rlang::obj_address(cap$fn))
-  expect_false(identical(rlang::obj_address(attr(cap$fn, "tag")), rlang::obj_address(tag)))
+  expect_false(identical(
+    rlang::obj_address(attr(cap$fn, "tag")),
+    rlang::obj_address(tag)
+  ))
   attr(cap$fn, "tag")$v <- 2L
   expect_identical(attr(back, "tag")$v, 2L)
   expect_identical(tag$v, 1L)

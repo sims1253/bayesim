@@ -113,8 +113,18 @@
   envs <- lapply(seq_len(state$n_envs), function(slot) {
     bound <- state$bound[[slot]]
     names <- .radix_sort(ls(bound, all.names = TRUE, sorted = FALSE))
-    locked <- get0(as.character(slot), envir = state$locked_bindings, inherits = FALSE) %||% character()
-    list(names, lapply(names, function(n) bound[[n]]), names %in% locked, state$meta[[slot]])
+    locked <- get0(
+      as.character(slot),
+      envir = state$locked_bindings,
+      inherits = FALSE
+    ) %||%
+      character()
+    list(
+      names,
+      lapply(names, function(n) bound[[n]]),
+      names %in% locked,
+      state$meta[[slot]]
+    )
   })
   .digest(list("value", stable, envs))
 }
@@ -143,16 +153,28 @@
   }
   type <- typeof(x)
   if (type == "externalptr") {
-    .capture_refuse(state, path, "It holds an external pointer, which does not survive serialisation.",
-                    "Create it inside the function instead of capturing it.")
+    .capture_refuse(
+      state,
+      path,
+      "It holds an external pointer, which does not survive serialisation.",
+      "Create it inside the function instead of capturing it."
+    )
   }
   if (type == "weakref") {
-    .capture_refuse(state, path, "It holds a weak reference, which does not survive serialisation.",
-                    "Create it inside the function instead of capturing it.")
+    .capture_refuse(
+      state,
+      path,
+      "It holds a weak reference, which does not survive serialisation.",
+      "Create it inside the function instead of capturing it."
+    )
   }
   if (inherits(x, "connection")) {
-    .capture_refuse(state, path, "It is a connection, which does not survive serialisation.",
-                    "Open the connection inside the function instead of capturing it.")
+    .capture_refuse(
+      state,
+      path,
+      "It is a connection, which does not survive serialisation.",
+      "Open the connection inside the function instead of capturing it."
+    )
   }
   if (type == "symbol") {
     return(.cap(x, list("symbol", as.character(x))))
@@ -201,7 +223,11 @@
   type <- typeof(x)
   raw <- .raw_container(x)
   parts <- if (type == "list") raw else as.list.default(raw)
-  keys <- if (type %in% c("language", "pairlist")) names(parts) else attr(x, "names", exact = TRUE)
+  keys <- if (type %in% c("language", "pairlist")) {
+    names(parts)
+  } else {
+    attr(x, "names", exact = TRUE)
+  }
   stable <- vector("list", length(parts))
   changed <- FALSE
   for (i in seq_along(parts)) {
@@ -209,7 +235,11 @@
       stable[i] <- list(list("symbol", as.character(.subset2(parts, i))))
       next
     }
-    key <- if (!is.null(keys) && nzchar(keys[[i]])) keys[[i]] else paste0("[[", i, "]]")
+    key <- if (!is.null(keys) && nzchar(keys[[i]])) {
+      keys[[i]]
+    } else {
+      paste0("[[", i, "]]")
+    }
     old <- .subset2(parts, i)
     new <- .capture_value(old, state, .capture_path(path, key))
     stable[i] <- list(new$stable)
@@ -221,7 +251,8 @@
   if (!changed) {
     return(list(value = x, keys = keys, stable = stable))
   }
-  out <- switch(type,
+  out <- switch(
+    type,
     language = as.call(parts),
     pairlist = as.pairlist(parts),
     expression = as.expression(parts),
@@ -245,7 +276,13 @@
       next
     }
     old <- attrs[[nm]]
-    where <- paste0("attr(", if (nzchar(path)) path else "value", ", \"", nm, "\")")
+    where <- paste0(
+      "attr(",
+      if (nzchar(path)) path else "value",
+      ", \"",
+      nm,
+      "\")"
+    )
     new <- if (nm == ".Environment" && is.environment(old) && is.language(x)) {
       .capture_formula_env(x, old, state, where)
     } else {
@@ -270,7 +307,10 @@
       pkg <- .env_package(env)
       return(.cap(
         attrs$value,
-        list(list("package", pkg, .package_version(pkg), pkg_name), attrs$stable)
+        list(
+          list("package", pkg, .package_version(pkg), pkg_name),
+          attrs$stable
+        )
       ))
     }
   }
@@ -304,7 +344,8 @@
   if (!shared_env) {
     if (.uses_free_dots(f) && !is.null(.find_binding("...", env))) {
       .capture_refuse(
-        state, .capture_path(path, "..."),
+        state,
+        .capture_path(path, "..."),
         "It is the `...` of an enclosing function, whose parts are promises.",
         "Collect them with {.code list(...)} in the enclosing function and capture the list."
       )
@@ -316,9 +357,17 @@
   orig_attrs <- attributes(copy)
   orig_s4 <- isS4(copy)
   fl <- formals(copy)
-  fl_cap <- .capture_value(fl, state, paste0("formals(", if (nzchar(path)) path else "value", ")"))
+  fl_cap <- .capture_value(
+    fl,
+    state,
+    paste0("formals(", if (nzchar(path)) path else "value", ")")
+  )
   bd <- body(copy)
-  bd_cap <- .capture_value(bd, state, paste0("body(", if (nzchar(path)) path else "value", ")"))
+  bd_cap <- .capture_value(
+    bd,
+    state,
+    paste0("body(", if (nzchar(path)) path else "value", ")")
+  )
   rebuilt <- FALSE
   if (!.same_object(fl_cap$value, fl)) {
     formals(copy, envir = target_env) <- fl_cap$value
@@ -338,14 +387,20 @@
   copy <- attrs$value
   state$closures[[slot]]$copy <- copy
   state$closures[[slot]]$done <- TRUE
-  pkgs <- .radix_sort(unique(c(.qualified_packages(fl), .qualified_packages(bd))))
-  .cap(copy, list(
-    "closure",
-    list(formals = fl_cap$stable, body = bd_cap$stable),
-    env_stable,
-    lapply(stats::setNames(nm = pkgs), .package_version),
-    attrs$stable
-  ))
+  pkgs <- .radix_sort(unique(c(
+    .qualified_packages(fl),
+    .qualified_packages(bd)
+  )))
+  .cap(
+    copy,
+    list(
+      "closure",
+      list(formals = fl_cap$stable, body = bd_cap$stable),
+      env_stable,
+      lapply(stats::setNames(nm = pkgs), .package_version),
+      attrs$stable
+    )
+  )
 }
 
 # Replace temporary closure placeholders with their finalized copies across
@@ -448,7 +503,8 @@
       }
     }
     if (changed) {
-      out <- switch(type,
+      out <- switch(
+        type,
         language = as.call(parts),
         pairlist = as.pairlist(parts),
         expression = as.expression(parts),
@@ -480,20 +536,29 @@
   slot <- get0(addr, envir = state$env_slots, inherits = FALSE)
   if (!is.null(slot)) {
     key <- as.character(slot)
-    return(list(copy = get(key, envir = state$env_copies, inherits = FALSE), slot = slot))
+    return(list(
+      copy = get(key, envir = state$env_copies, inherits = FALSE),
+      slot = slot
+    ))
   }
   if (!identical(env, globalenv()) && !.is_shared_env(env)) {
     env_name <- attr(env, "name", exact = TRUE)
-    if (is.character(env_name) && length(env_name) == 1L && startsWith(env_name, "package:")) {
+    if (
+      is.character(env_name) &&
+        length(env_name) == 1L &&
+        startsWith(env_name, "package:")
+    ) {
       .capture_refuse(
-        state, path,
+        state,
+        path,
         "It is a private environment with a {.code \"package:*\"} {.code name} attribute, which R's serialiser substitutes with the attached package on a worker.",
         "Remove the {.code name} attribute or capture its values in an ordinary environment or list."
       )
     }
     if (exists(".__NAMESPACE__.", envir = env, inherits = FALSE)) {
       .capture_refuse(
-        state, path,
+        state,
+        path,
         "It is a private environment carrying {.code .__NAMESPACE__.}, which R's serialiser substitutes with a namespace on a worker.",
         "Capture its values in an ordinary environment or list without {.code .__NAMESPACE__.}"
       )
@@ -517,7 +582,11 @@
     parent.env(copy) <- parent
     parent_stable <- .stable_shared_env(parent)
   } else {
-    parent_path <- paste0("parent.env(", if (nzchar(path)) path else "value", ")")
+    parent_path <- paste0(
+      "parent.env(",
+      if (nzchar(path)) path else "value",
+      ")"
+    )
     p <- .capture_crate(parent, state, parent_path)
     parent.env(copy) <- p$copy
     parent_stable <- list("env", p$slot)
@@ -525,7 +594,11 @@
   attrs <- attributes(env)
   attr_stable <- list()
   for (nm in names(attrs)) {
-    a <- .capture_value(attrs[[nm]], state, paste0("attr(environment, \"", nm, "\")"))
+    a <- .capture_value(
+      attrs[[nm]],
+      state,
+      paste0("attr(environment, \"", nm, "\")")
+    )
     attr(copy, nm) <- a$value
     attr_stable[[length(attr_stable) + 1L]] <- list(nm, a$stable)
   }
@@ -537,7 +610,13 @@
   if (env_locked) {
     assign(key, TRUE, envir = state$locked_envs)
   }
-  state$meta[slot] <- list(list("copy", parent_stable, isS4(env), env_locked, attr_stable))
+  state$meta[slot] <- list(list(
+    "copy",
+    parent_stable,
+    isS4(env),
+    env_locked,
+    attr_stable
+  ))
   list(copy = copy, slot = slot)
 }
 
@@ -551,8 +630,12 @@
     return(.cap(e, .stable_shared_env(e)))
   }
   if (identical(e, globalenv())) {
-    .capture_refuse(state, path, "It is the global environment, which a worker does not share.",
-                    "Capture the values that the function needs instead.")
+    .capture_refuse(
+      state,
+      path,
+      "It is the global environment, which a worker does not share.",
+      "Capture the values that the function needs instead."
+    )
   }
   entry <- .capture_crate(e, state, path)
   home <- e
@@ -652,12 +735,20 @@
 # The value of a binding that capture copies, or a refusal.
 .capture_binding <- function(name, env, state, path) {
   if (name == "..." || grepl("^[.][.][0-9]+$", name)) {
-    .capture_refuse(state, path, "It is the `...` of a function, whose parts are promises.",
-                    "Collect them with {.code list(...)} and capture the list.")
+    .capture_refuse(
+      state,
+      path,
+      "It is the `...` of a function, whose parts are promises.",
+      "Collect them with {.code list(...)} and capture the list."
+    )
   }
   if (bindingIsActive(name, env)) {
-    .capture_refuse(state, path, "It is an active binding, which computes its value each time it is read.",
-                    "Assign its value to an ordinary variable and capture that.")
+    .capture_refuse(
+      state,
+      path,
+      "It is an active binding, which computes its value each time it is read.",
+      "Assign its value to an ordinary variable and capture that."
+    )
   }
   # A promise whose code is a value, as from `make(1)` or do.call(), gives
   # that value whatever happens before it is forced. A promise of a name or
@@ -668,15 +759,27 @@
   # do.call() and callr pass values as `quote(<value>)`, which reads nothing.
   quoted <- is.call(code) && .is_base_quote(code, name, env)
   if (is.language(code) && !quoted) {
-    .capture_refuse(state, path, "It is a promise that is not forced yet, so it reads {.code {code}} when the callback first runs.",
-                    "Call {.code force({name})} in the function that makes the callback.",
-                    name = name, code = paste(deparse(code), collapse = " "))
+    .capture_refuse(
+      state,
+      path,
+      "It is a promise that is not forced yet, so it reads {.code {code}} when the callback first runs.",
+      "Call {.code force({name})} in the function that makes the callback.",
+      name = name,
+      code = paste(deparse(code), collapse = " ")
+    )
   }
   missing <- new.env(parent = emptyenv())
-  value <- tryCatch(get(name, envir = env, inherits = FALSE), error = function(e) missing)
+  value <- tryCatch(
+    get(name, envir = env, inherits = FALSE),
+    error = function(e) missing
+  )
   if (identical(value, missing)) {
-    .capture_refuse(state, path, "It is a missing argument.",
-                    "Give the argument a value in the function that makes the callback.")
+    .capture_refuse(
+      state,
+      path,
+      "It is a missing argument.",
+      "Give the argument a value in the function that makes the callback."
+    )
   }
   value
 }
@@ -733,7 +836,12 @@
   if (length(bnames)) {
     sizes <- vapply(
       bnames,
-      function(k) length(serialize(get(k, envir = state$bindings, inherits = FALSE), NULL)),
+      function(k) {
+        length(serialize(
+          get(k, envir = state$bindings, inherits = FALSE),
+          NULL
+        ))
+      },
       numeric(1)
     )
     biggest <- bnames[[which.max(sizes)]]
@@ -781,7 +889,8 @@
     }
   }
   is_base_op <- function(op, assigned) {
-    !(op %in% assigned) && (is.null(env) || .resolves_statically_to_base(op, env))
+    !(op %in% assigned) &&
+      (is.null(env) || .resolves_statically_to_base(op, env))
   }
   empty <- function(x) is.symbol(x) && !nzchar(as.character(x))
   each <- function(parts, assigned) {
@@ -791,7 +900,9 @@
   }
   # The variable that a replacement such as `names(x$a) <- v` changes.
   target_var <- function(x) {
-    while (is.call(x)) x <- x[[2L]]
+    while (is.call(x)) {
+      x <- x[[2L]]
+    }
     if (is.symbol(x) || is.character(x)) as.character(x)
   }
   formals_of <- function(fl, assigned) {
@@ -837,7 +948,9 @@
     if (fn %in% c("{", "(")) {
       read(fn, assigned)
       for (i in seq_along(parts)) {
-        if (!empty(.subset2(parts, i))) assigned <- walk(.subset2(parts, i), assigned)
+        if (!empty(.subset2(parts, i))) {
+          assigned <- walk(.subset2(parts, i), assigned)
+        }
       }
       return(assigned)
     }
@@ -845,7 +958,11 @@
       read(fn, assigned)
       assigned <- walk(.subset2(parts, 1L), assigned)
       yes <- walk(.subset2(parts, 2L), assigned)
-      no <- if (length(parts) > 2L) walk(.subset2(parts, 3L), assigned) else assigned
+      no <- if (length(parts) > 2L) {
+        walk(.subset2(parts, 3L), assigned)
+      } else {
+        assigned
+      }
       return(intersect(yes, no))
     }
     if (fn == "for") {
@@ -872,7 +989,9 @@
     # The name after `$` or `@` is a field, and both sides of `::` and
     # `:::` name a package and an export: none of them is a variable when
     # the operator resolves to base.
-    if (fn %in% c("$", "@") && length(parts) == 2L && is_base_op(fn, assigned)) {
+    if (
+      fn %in% c("$", "@") && length(parts) == 2L && is_base_op(fn, assigned)
+    ) {
       read(fn, assigned)
       walk(.subset2(parts, 1L), assigned)
       return(assigned)
@@ -940,19 +1059,26 @@
       head <- .subset2(raw, 1L)
       fn <- if (is.symbol(head)) as.character(head) else ""
       parts <- raw[-1L]
-      if ((fn == "quote" && is_base_op("quote")) ||
+      if (
+        (fn == "quote" && is_base_op("quote")) ||
           (.is_qualified_base_quote(head) && is_base_op("::")) ||
-          (fn %in% c("::", ":::") && is_base_op(fn))) {
+          (fn %in% c("::", ":::") && is_base_op(fn))
+      ) {
         return(FALSE)
       }
       if (fn %in% c("$", "@") && length(parts) == 2L && is_base_op(fn)) {
-        return(!empty(.subset2(parts, 1L)) && walk(.subset2(parts, 1L), declared))
+        return(
+          !empty(.subset2(parts, 1L)) && walk(.subset2(parts, 1L), declared)
+        )
       }
       if (fn == "function" && length(parts) >= 2L) {
         fl <- .subset2(parts, 1L)
         fl_names <- if (!is.null(fl)) names(as.list.default(.raw_container(fl)))
         inner_declared <- declared || ("..." %in% fl_names)
-        return(walk_formals(fl, inner_declared) || walk(.subset2(parts, 2L), inner_declared))
+        return(
+          walk_formals(fl, inner_declared) ||
+            walk(.subset2(parts, 2L), inner_declared)
+        )
       }
     }
     for (i in seq_along(raw)) {
@@ -966,11 +1092,6 @@
   fl_names <- if (!is.null(fl)) names(as.list.default(.raw_container(fl)))
   declared <- "..." %in% fl_names
   walk_formals(fl, declared) || walk(body(f), declared)
-}
-
-.fn_shape <- function(f) {
-  f <- utils::removeSource(f)
-  list(formals = as.list(formals(f)), body = body(f))
 }
 
 .find_binding <- function(name, env) {
@@ -995,12 +1116,15 @@
   }
   if (isNamespace(env)) {
     nm <- getNamespaceName(env)
-    return(is.character(nm) && length(nm) == 1L &&
-             nm %in% loadedNamespaces() &&
-             identical(
-               get0(".__NAMESPACE__.", envir = env, inherits = FALSE),
-               get0(".__NAMESPACE__.", envir = asNamespace(nm), inherits = FALSE)
-             ))
+    return(
+      is.character(nm) &&
+        length(nm) == 1L &&
+        nm %in% loadedNamespaces() &&
+        identical(
+          get0(".__NAMESPACE__.", envir = env, inherits = FALSE),
+          get0(".__NAMESPACE__.", envir = asNamespace(nm), inherits = FALSE)
+        )
+    )
   }
   nm <- environmentName(env)
   startsWith(nm, "package:") &&
@@ -1038,17 +1162,6 @@
 # Every order that feeds a digest is a radix order, which does not depend on
 # the locale.
 
-.stable_package_function <- function(f, env) {
-  pkg <- .env_package(env)
-  name <- .namespace_name(f, env)
-  list(
-    "package",
-    pkg,
-    .package_version(pkg),
-    name %||% .fn_shape(f)
-  )
-}
-
 # An environment that every R process has, by name and version.
 .stable_shared_env <- function(e) {
   list("environment", .env_label(e), .package_version(.env_package(e)))
@@ -1071,8 +1184,10 @@
     return(NULL)
   }
   for (name in .radix_sort(ls(env, all.names = TRUE, sorted = FALSE))) {
-    if (!bindingIsActive(name, env) &&
-        identical(get(name, envir = env, inherits = FALSE), f)) {
+    if (
+      !bindingIsActive(name, env) &&
+        identical(get(name, envir = env, inherits = FALSE), f)
+    ) {
       return(name)
     }
   }
@@ -1087,9 +1202,12 @@
   }
   parts <- as.list.default(.raw_container(expr))
   out <- character()
-  if (type == "language" && length(parts) == 3L &&
+  if (
+    type == "language" &&
+      length(parts) == 3L &&
       (identical(.subset2(parts, 1L), quote(`::`)) ||
-       identical(.subset2(parts, 1L), quote(`:::`)))) {
+        identical(.subset2(parts, 1L), quote(`:::`)))
+  ) {
     pkg <- .subset2(parts, 2L)
     if (is.symbol(pkg) || is.character(pkg)) {
       out <- as.character(pkg)

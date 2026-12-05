@@ -133,7 +133,9 @@
 }
 
 .is_invoke_shared_env <- function(env) {
-  .is_shared_env(env) || identical(env, globalenv()) || .is_package_imports_env(env)
+  .is_shared_env(env) ||
+    identical(env, globalenv()) ||
+    .is_package_imports_env(env)
 }
 
 .copy_memo <- function(x, memo, roots, pending) {
@@ -167,13 +169,21 @@
   if (!is.null(hit)) {
     return(hit)
   }
-  if (type %in% c("logical", "integer", "double", "complex", "character", "raw")) {
+  if (
+    type %in% c("logical", "integer", "double", "complex", "character", "raw")
+  ) {
     attrs <- attributes(x)
     if (is.null(attrs)) {
       cp <- rlang::duplicate(x, shallow = FALSE)
     } else {
       cp <- rlang::duplicate(x, shallow = TRUE)
-      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
+      new_attrs <- lapply(
+        attrs,
+        .copy_memo,
+        memo = memo,
+        roots = roots,
+        pending = pending
+      )
       attributes(cp) <- new_attrs
       if (isS4(x)) {
         cp <- asS4(cp)
@@ -195,7 +205,8 @@
         parts[i] <- list(.copy_memo(.subset2(parts, i), memo, roots, pending))
       }
     }
-    cp <- switch(type,
+    cp <- switch(
+      type,
       language = as.call(parts),
       pairlist = as.pairlist(parts),
       expression = as.expression(parts),
@@ -221,7 +232,13 @@
       if (!is.null(rn)) {
         attrs["row.names"] <- list(NULL)
       }
-      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
+      new_attrs <- lapply(
+        attrs,
+        .copy_memo,
+        memo = memo,
+        roots = roots,
+        pending = pending
+      )
       if (!is.null(rn)) {
         new_attrs[["row.names"]] <- .copy_memo(rn, memo, roots, pending)
       }
@@ -249,7 +266,13 @@
     cp <- rlang::duplicate(x, shallow = TRUE)
     attrs <- attributes(x)
     if (!is.null(attrs)) {
-      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
+      attributes(cp) <- lapply(
+        attrs,
+        .copy_memo,
+        memo = memo,
+        roots = roots,
+        pending = pending
+      )
     }
     cp <- asS4(cp)
     assign(addr, x, envir = roots)
@@ -273,7 +296,13 @@
     }
     attrs <- attributes(x)
     if (!is.null(attrs)) {
-      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots, pending = pending)
+      attributes(cp) <- lapply(
+        attrs,
+        .copy_memo,
+        memo = memo,
+        roots = roots,
+        pending = pending
+      )
     }
     if (isS4(x)) {
       cp <- asS4(cp)
@@ -301,13 +330,21 @@
       fn <- activeBindingFunction(nm, src)
       makeActiveBinding(nm, .copy_memo(fn, memo, roots, pending), dst)
     } else if (rlang::env_binding_are_lazy(src, nm)) {
-      code <- .copy_memo(do.call(substitute, list(as.name(nm), src)), memo, roots, pending)
+      code <- .copy_memo(
+        do.call(substitute, list(as.name(nm), src)),
+        memo,
+        roots,
+        pending
+      )
       quo <- rlang::eval_bare(as.call(list(rlang::enquo0, as.name(nm))), src)
       penv <- .copy_memo(rlang::quo_get_env(quo), memo, roots, pending)
       eval(call("delayedAssign", nm, code, eval.env = penv, assign.env = dst))
     } else {
       missing_sentinel <- new.env(parent = emptyenv())
-      val <- tryCatch(get(nm, envir = src, inherits = FALSE), error = function(e) missing_sentinel)
+      val <- tryCatch(
+        get(nm, envir = src, inherits = FALSE),
+        error = function(e) missing_sentinel
+      )
       if (identical(val, missing_sentinel)) {
         assign(nm, quote(expr = ), envir = dst)
       } else {
@@ -338,8 +375,16 @@
 # Types whose values hold no reference object in themselves. Their
 # attributes are checked separately.
 .plain_types <- c(
-  "NULL", "logical", "integer", "double", "complex", "character", "raw",
-  "symbol", "builtin", "special"
+  "NULL",
+  "logical",
+  "integer",
+  "double",
+  "complex",
+  "character",
+  "raw",
+  "symbol",
+  "builtin",
+  "special"
 )
 
 # Whether `x` holds a reference object anywhere: an environment (also inside
@@ -355,10 +400,16 @@
   type <- typeof(x)
   if (type %in% c("list", "expression", "language", "pairlist")) {
     raw <- if (is.object(x)) .raw_container(x) else x
-    parts <- if (type %in% c("list", "expression")) raw else as.list.default(raw)
+    parts <- if (type %in% c("list", "expression")) {
+      raw
+    } else {
+      as.list.default(raw)
+    }
     for (i in seq_along(parts)) {
       # A missing argument is a symbol, and symbols are plain.
-      if (!is.symbol(.subset2(parts, i)) && .holds_reference(.subset2(parts, i))) {
+      if (
+        !is.symbol(.subset2(parts, i)) && .holds_reference(.subset2(parts, i))
+      ) {
         return(TRUE)
       }
     }

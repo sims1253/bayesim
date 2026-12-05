@@ -22,7 +22,13 @@ test_that("temporary names hold the host, the process and a nonce, and draw no r
   bayesim:::.write_atomic("b", file.path(st$root, "two"), writer)
   expect_identical(.Random.seed, before)
   host <- gsub(".", "\\.", bayesim:::.host(), fixed = TRUE)
-  pattern <- paste0("^\\.tmp-", host, "-", Sys.getpid(), "-([0-9a-f]{16})-[0-9]+-(one|two)$")
+  pattern <- paste0(
+    "^\\.tmp-",
+    host,
+    "-",
+    Sys.getpid(),
+    "-([0-9a-f]{16})-[0-9]+-(one|two)$"
+  )
   expect_match(seen, pattern)
   nonce <- sub(pattern, "\\1", seen[[1]])
   # Another process gets another nonce.
@@ -60,7 +66,10 @@ test_that("a store on a file system without hard links is refused when it opens"
   expect_error(bayesim:::.store_open(root), "hard links")
   # A write never replaces a file, also when linking fails after the open.
   path <- file.path(root, "one")
-  expect_error(bayesim:::.write_atomic("a", path, writeLines), "Could not publish")
+  expect_error(
+    bayesim:::.write_atomic("a", path, writeLines),
+    "Could not publish"
+  )
   expect_false(file.exists(path))
 })
 
@@ -81,16 +90,27 @@ noted_study <- function(calls, conditions = "a") {
   # Capture refuses a promise of a name or a call that is not forced.
   force(calls)
   note <- function(what) cat(what, "\n", file = calls, append = TRUE, sep = "")
-  s <- study("noted", data.frame(condition_id = conditions),
-             function(condition, context) rnorm(3))
-  s <- with_methods(s, m = study_method(function(data, context) {
-    note("fit")
-    list(draws = rnorm(5, mean(data)))
-  }))
-  with_measure(s, "mean", function(artifacts, context) {
-    note("mean")
-    data.frame(value = mean(artifacts$fit$draws))
-  }, needs = "fit")
+  s <- study(
+    "noted",
+    data.frame(condition_id = conditions),
+    function(condition, context) rnorm(3)
+  )
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) {
+      note("fit")
+      list(draws = rnorm(5, mean(data)))
+    })
+  )
+  with_measure(
+    s,
+    "mean",
+    function(artifacts, context) {
+      note("mean")
+      data.frame(value = mean(artifacts$fit$draws))
+    },
+    needs = "fit"
+  )
 }
 
 noted <- function(calls, what) {
@@ -102,9 +122,13 @@ noted <- function(calls, what) {
 test_that("two artifact names whose digests share a prefix have two files", {
   st <- local_store()
   # The first eight characters of these names' digests are the same.
-  files <- vapply(c("artifact24291", "artifact79363"), function(name) {
-    bayesim:::.artifact_file(st, "artifacts", fit_name(), "1", name)
-  }, character(1))
+  files <- vapply(
+    c("artifact24291", "artifact79363"),
+    function(name) {
+      bayesim:::.artifact_file(st, "artifacts", fit_name(), "1", name)
+    },
+    character(1)
+  )
   expect_false(files[[1]] == files[[2]])
 })
 
@@ -162,38 +186,53 @@ test_that("a process releases only a claim that it owns", {
 # With `trace`, each process saves the store operations of its job, in the
 # order it made them, to a file in `trace`.
 process_backend <- function(left, trace = NULL) {
-  structure(list(name = "process", open = function(worker) {
-    procs <- list()
-    list(
-      capacity = 2L,
-      submit = function(id, job) {
-        procs[[id]] <<- callr::r_bg(function(worker, job, trace, id) {
-          if (is.null(trace)) {
-            return(worker(job))
+  structure(
+    list(name = "process", open = function(worker) {
+      procs <- list()
+      list(
+        capacity = 2L,
+        submit = function(id, job) {
+          procs[[id]] <<- callr::r_bg(
+            function(worker, job, trace, id) {
+              if (is.null(trace)) {
+                return(worker(job))
+              }
+              out <- bayesim:::.with_store_trace(worker(job))
+              saveRDS(out$ops, file.path(trace, id))
+              out$value
+            },
+            list(worker, job, trace, id)
+          )
+        },
+        poll = function() {
+          repeat {
+            done <- names(procs)[
+              !vapply(procs, function(p) p$is_alive(), logical(1))
+            ]
+            if (length(done)) {
+              break
+            }
+            Sys.sleep(0.02)
           }
-          out <- bayesim:::.with_store_trace(worker(job))
-          saveRDS(out$ops, file.path(trace, id))
-          out$value
-        }, list(worker, job, trace, id))
-      },
-      poll = function() {
-        repeat {
-          done <- names(procs)[!vapply(procs, function(p) p$is_alive(), logical(1))]
-          if (length(done)) break
-          Sys.sleep(0.02)
+          out <- lapply(done, function(id) {
+            list(
+              id = id,
+              value = tryCatch(procs[[id]]$get_result(), error = identity)
+            )
+          })
+          procs[done] <<- NULL
+          out
+        },
+        close = function() {
+          for (id in names(procs)) {
+            assign(id, procs[[id]], envir = left)
+          }
+          procs <<- list()
         }
-        out <- lapply(done, function(id) {
-          list(id = id, value = tryCatch(procs[[id]]$get_result(), error = identity))
-        })
-        procs[done] <<- NULL
-        out
-      },
-      close = function() {
-        for (id in names(procs)) assign(id, procs[[id]], envir = left)
-        procs <<- list()
-      }
-    )
-  }), class = "bayesim_backend")
+      )
+    }),
+    class = "bayesim_backend"
+  )
 }
 
 test_that("a worker holds its claim until it has published, also after the run stops", {
@@ -203,12 +242,18 @@ test_that("a worker holds its claim until it has published, also after the run s
   gate <- withr::local_tempdir()
   trace <- withr::local_tempdir()
   left <- new.env()
-  withr::defer(for (p in as.list(left)) p$kill())
+  withr::defer(
+    for (p in as.list(left)) {
+      p$kill()
+    }
+  )
   # A gate that does not open in time fails the test with its name, both in a
   # job and in the test.
   wait_until <- function(ok, what, seconds = 120) {
     deadline <- Sys.time() + seconds
-    while (!ok() && Sys.time() < deadline) Sys.sleep(0.02)
+    while (!ok() && Sys.time() < deadline) {
+      Sys.sleep(0.02)
+    }
     ok()
   }
   wait_for <- function(name) {
@@ -217,35 +262,53 @@ test_that("a worker holds its claim until it has published, also after the run s
       stop("gate '", name, "' did not open in time")
     }
   }
-  s <- study("hold", data.frame(condition_id = "a"),
-             function(condition, context) context$replicate)
-  s <- with_methods(s, m = study_method(function(data, context) {
-    if (data == 1) {
-      file.create(file.path(gate, "started"))
-      wait_for("go")
-    }
-    list(v = data)
-  }))
-  s <- with_measure(s, "v", function(artifacts, context) {
-    if (artifacts$fit$v == 2) {
-      wait_for("started")
-      stop("bad measure")
-    }
-    data.frame(value = artifacts$fit$v)
-  }, needs = "fit")
+  s <- study(
+    "hold",
+    data.frame(condition_id = "a"),
+    function(condition, context) context$replicate
+  )
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) {
+      if (data == 1) {
+        file.create(file.path(gate, "started"))
+        wait_for("go")
+      }
+      list(v = data)
+    })
+  )
+  s <- with_measure(
+    s,
+    "v",
+    function(artifacts, context) {
+      if (artifacts$fit$v == 2) {
+        wait_for("started")
+        stop("bad measure")
+      }
+      data.frame(value = artifacts$fit$v)
+    },
+    needs = "fit"
+  )
   backend <- process_backend(left, trace)
   expect_error(run_study(s, 2, path = path, backend = backend), "bad measure")
-  records <- function() list.files(file.path(path, "fits"), recursive = TRUE, full.names = TRUE)
+  records <- function() {
+    list.files(file.path(path, "fits"), recursive = TRUE, full.names = TRUE)
+  }
   # The run has stopped. The fit of replicate 1 still runs in the one
   # process that is left: it holds the claim on its job, under a token that
   # names that process, and has published nothing.
   expect_length(as.list(left), 1L)
   worker <- as.list(left)[[1L]]
   key <- bayesim:::.sg_setup(s, 2, 1L)$fits$fit_key[[1L]]
-  token_file <- function() list.files(file.path(path, "claims", key), full.names = TRUE)
+  token_file <- function() {
+    list.files(file.path(path, "claims", key), full.names = TRUE)
+  }
   token <- basename(token_file())
   expect_length(token, 1L)
-  expect_identical(strsplit(token, "_", fixed = TRUE)[[1L]][[2L]], as.character(worker$get_pid()))
+  expect_identical(
+    strsplit(token, "_", fixed = TRUE)[[1L]][[2L]],
+    as.character(worker$get_pid())
+  )
   expect_true(worker$is_alive())
   expect_length(records(), 0L)
   file.create(file.path(gate, "go"))
@@ -257,11 +320,18 @@ test_that("a worker holds its claim until it has published, also after the run s
   record <- records()
   expect_length(record, 1L)
   if (length(record) == 1L) {
-    expect_true(bayesim:::.is_success_record(basename(sub("[.]rds$", "", record))))
+    expect_true(bayesim:::.is_success_record(basename(sub(
+      "[.]rds$",
+      "",
+      record
+    ))))
     # The worker wrote its record before it released its claim, in the order
     # of its own operations, not by file times that may be equal.
     wrote_record <- function(ops) {
-      which(ops$op == "write" & normalizePath(ops$path, mustWork = FALSE) == normalizePath(record))
+      which(
+        ops$op == "write" &
+          normalizePath(ops$path, mustWork = FALSE) == normalizePath(record)
+      )
     }
     traces <- lapply(list.files(trace, full.names = TRUE), readRDS)
     mine <- Filter(function(ops) length(wrote_record(ops)) > 0L, traces)
@@ -289,38 +359,70 @@ race_script <- function(path, gate, peers, extra = FALSE) {
   meet <- function(step) {
     file.create(file.path(gate, paste0(step, "-", Sys.getpid())))
     deadline <- Sys.time() + 30
-    while (length(list.files(gate, pattern = paste0("^", step, "-"))) <
-           getOption("race.peers") && Sys.time() < deadline) {
+    while (
+      length(list.files(gate, pattern = paste0("^", step, "-"))) <
+        getOption("race.peers") &&
+        Sys.time() < deadline
+    ) {
       Sys.sleep(0.01)
     }
   }
-  s <- study("race", data.frame(condition_id = "a"), function(condition, context) {
-    meet(paste0("generate-", context$dataset_id))
-    Sys.getpid() + context$replicate / 10
-  })
+  s <- study(
+    "race",
+    data.frame(condition_id = "a"),
+    function(condition, context) {
+      meet(paste0("generate-", context$dataset_id))
+      Sys.getpid() + context$replicate / 10
+    }
+  )
   fit <- function(data, context) {
     meet(paste0("fit-", context$dataset_id, "-", context$method_id))
     list(data = data, own = Sys.getpid() + stats::runif(1))
   }
   s <- with_methods(s, a = study_method(fit), b = study_method(fit))
-  s <- with_measure(s, "own", function(artifacts, context) {
-    data.frame(value = artifacts$fit$own)
-  }, needs = "fit")
-  s <- with_measure(s, "data", function(artifacts, context) {
-    data.frame(value = artifacts$fit$data)
-  }, needs = "fit")
-  s <- with_comparison(s, "gap", function(results, artifacts, context) {
-    data.frame(value = artifacts$a$fit$own - artifacts$b$fit$own)
-  }, needs = "fit")
+  s <- with_measure(
+    s,
+    "own",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$own)
+    },
+    needs = "fit"
+  )
+  s <- with_measure(
+    s,
+    "data",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$data)
+    },
+    needs = "fit"
+  )
+  s <- with_comparison(
+    s,
+    "gap",
+    function(results, artifacts, context) {
+      data.frame(value = artifacts$a$fit$own - artifacts$b$fit$own)
+    },
+    needs = "fit"
+  )
   s <- with_retention(s, c("data", "fit"))
   if (extra) {
     # Measurements on what the store kept: the dataset and the fit.
-    s <- with_measure(s, "stored", function(artifacts, context) {
-      data.frame(value = artifacts$data)
-    }, needs = "data")
-    s <- with_measure(s, "kept", function(artifacts, context) {
-      data.frame(value = artifacts$fit$own)
-    }, needs = "fit")
+    s <- with_measure(
+      s,
+      "stored",
+      function(artifacts, context) {
+        data.frame(value = artifacts$data)
+      },
+      needs = "data"
+    )
+    s <- with_measure(
+      s,
+      "kept",
+      function(artifacts, context) {
+        data.frame(value = artifacts$fit$own)
+      },
+      needs = "fit"
+    )
   }
   run_study(s, 3, path = path, progress = FALSE)
 }
@@ -331,7 +433,9 @@ test_that("two runs of a non-deterministic study at once leave a consistent stor
   path <- withr::local_tempfile()
   gate <- withr::local_tempdir()
   ps <- lapply(1:2, function(i) callr::r_bg(race_script, list(path, gate, 2L)))
-  for (p in ps) p$wait(300000)
+  for (p in ps) {
+    p$wait(300000)
+  }
   runs <- lapply(ps, function(p) p$get_result())
   # Both runs fitted every method on every dataset.
   expect_length(list.files(gate, pattern = "^fit-"), 2L * 6L)
@@ -345,7 +449,10 @@ test_that("two runs of a non-deterministic study at once leave a consistent stor
   gap <- runs[[1]]$comparisons
   for (d in unique(m$dataset_id)) {
     # The comparison saw the fits whose measurements the run reports.
-    expect_equal(gap$value[gap$dataset_id == d], value(d, "a", "own") - value(d, "b", "own"))
+    expect_equal(
+      gap$value[gap$dataset_id == d],
+      value(d, "a", "own") - value(d, "b", "own")
+    )
     # Both methods saw one dataset.
     expect_identical(value(d, "a", "data"), value(d, "b", "data"))
   }
@@ -355,10 +462,19 @@ test_that("two runs of a non-deterministic study at once leave a consistent stor
   expect_length(list.files(gate, pattern = "^fit-"), 2L * 6L)
   k <- check$measurements
   for (what in c("own", "data")) {
-    expect_identical(k[k$measurement == what, "value"], m[m$measurement == what, "value"])
+    expect_identical(
+      k[k$measurement == what, "value"],
+      m[m$measurement == what, "value"]
+    )
   }
-  expect_identical(k[k$measurement == "kept", "value"], k[k$measurement == "own", "value"])
-  expect_identical(k[k$measurement == "stored", "value"], k[k$measurement == "data", "value"])
+  expect_identical(
+    k[k$measurement == "kept", "value"],
+    k[k$measurement == "own", "value"]
+  )
+  expect_identical(
+    k[k$measurement == "stored", "value"],
+    k[k$measurement == "data", "value"]
+  )
 })
 
 # S4 ---------------------------------------------------------------------------------
@@ -369,34 +485,56 @@ test_that("a failed fit that another process retries during a run does not break
   path <- withr::local_tempfile()
   flag <- withr::local_tempfile()
   writeLines("fail", flag)
-  base <- study("retry", data.frame(condition_id = "a"), function(condition, context) 1)
+  base <- study(
+    "retry",
+    data.frame(condition_id = "a"),
+    function(condition, context) 1
+  )
   base <- with_methods(
     base,
     flaky = study_method(function(data, context) {
-      if (readLines(flag) == "fail") stop("no convergence")
+      if (readLines(flag) == "fail") {
+        stop("no convergence")
+      }
       list(v = 1)
     }),
     steady = study_method(function(data, context) list(v = 2))
   )
-  base <- with_measure(base, "v", function(artifacts, context) {
-    data.frame(value = artifacts$fit$v)
-  }, needs = "fit")
-  base <- with_comparison(base, "count", function(results, artifacts, context) {
-    data.frame(value = length(artifacts))
-  }, needs = "fit")
+  base <- with_measure(
+    base,
+    "v",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$v)
+    },
+    needs = "fit"
+  )
+  base <- with_comparison(
+    base,
+    "count",
+    function(results, artifacts, context) {
+      data.frame(value = length(artifacts))
+    },
+    needs = "fit"
+  )
   base <- with_retention(base, "fit")
   first <- run_study(base, 1, path = path)
   expect_equal(first$attempts$status, c("failed", "success"))
   # A new method's fit retries the failed fit in another process, after this
   # run has planned and before it runs the comparison.
   writeLines("ok", flag)
-  s <- with_methods(base, trigger = study_method(function(data, context) {
-    callr::r(function(s, path) {
-      bayesim::run_study(s, 1, path = path, retry = TRUE)
-      NULL
-    }, list(base, path))
-    list(v = 3)
-  }))
+  s <- with_methods(
+    base,
+    trigger = study_method(function(data, context) {
+      callr::r(
+        function(s, path) {
+          bayesim::run_study(s, 1, path = path, retry = TRUE)
+          NULL
+        },
+        list(base, path)
+      )
+      list(v = 3)
+    })
+  )
   run <- run_study(s, 1, path = path)
   expect_equal(run$attempts$status, c("failed", "success", "success"))
   expect_equal(run$comparisons$value, 2)
@@ -413,17 +551,27 @@ test_that("an artifact that was discarded and is needed again is computed again"
   calls <- withr::local_tempfile()
   s <- noted_study(calls)
   first <- run_study(s, 2, path = path)
-  more <- with_measure(s, "max", function(artifacts, context) {
-    data.frame(value = max(artifacts$fit$draws))
-  }, needs = "fit")
+  more <- with_measure(
+    s,
+    "max",
+    function(artifacts, context) {
+      data.frame(value = max(artifacts$fit$draws))
+    },
+    needs = "fit"
+  )
   again <- run_study(more, 2, path = path)
   # The fits run again; the old measurement is not computed again.
   expect_equal(noted(calls, "fit"), 4)
   expect_equal(noted(calls, "mean"), 2)
   expect_identical(again$attempts, first$attempts)
-  cmp <- with_comparison(more, "spread", function(results, artifacts, context) {
-    data.frame(value = stats::sd(artifacts$m$fit$draws))
-  }, needs = "fit")
+  cmp <- with_comparison(
+    more,
+    "spread",
+    function(results, artifacts, context) {
+      data.frame(value = stats::sd(artifacts$m$fit$draws))
+    },
+    needs = "fit"
+  )
   compared <- run_study(cmp, 2, path = path)
   expect_equal(noted(calls, "fit"), 6)
   # The seeds make these the same fits as on a new store.
@@ -437,10 +585,17 @@ test_that("an artifact that was discarded and is needed again is computed again"
 test_that("a run that newly keeps a fit keeps the transient copy before its record names it", {
   path <- withr::local_tempfile()
   flag <- withr::local_tempfile()
-  s <- with_comparison(noted_study(withr::local_tempfile()), "spread", function(results, artifacts, context) {
-    if (file.exists(flag)) stop("bad comparison")
-    data.frame(value = stats::sd(artifacts$m$fit$draws))
-  }, needs = "fit")
+  s <- with_comparison(
+    noted_study(withr::local_tempfile()),
+    "spread",
+    function(results, artifacts, context) {
+      if (file.exists(flag)) {
+        stop("bad comparison")
+      }
+      data.frame(value = stats::sd(artifacts$m$fit$draws))
+    },
+    needs = "fit"
+  )
   # The comparison fails, so the fits stay in the transient files.
   file.create(flag)
   expect_error(run_study(s, 1, path = path), "bad comparison")
@@ -459,7 +614,13 @@ test_that("a process that loses the race to publish a transient artifact uses it
   spec <- list(retention = character(), compress = FALSE)
   # Another process published the file first, and a comparison deleted it.
   local_mocked_bindings(.write_raw = function(...) FALSE)
-  out <- bayesim:::.job_publish_artifacts(st, spec, fit_name(), "1", list(fit = 42))
+  out <- bayesim:::.job_publish_artifacts(
+    st,
+    spec,
+    fit_name(),
+    "1",
+    list(fit = 42)
+  )
   expect_identical(out$artifacts, list(fit = 42))
   expect_length(out$files, 0L)
 })
@@ -498,33 +659,49 @@ test_that("a link that fails with no file at the destination is an error", {
 
 # A backend that runs each job in this process, inside `wrap`.
 inline_backend <- function(wrap = function(run, job) run()) {
-  structure(list(name = "inline", open = function(worker) {
-    done <- list()
-    list(
-      capacity = 1L,
-      submit = function(id, job) {
-        done[[id]] <<- list(id = id, value = wrap(function() worker(job), job))
-      },
-      poll = function() {
-        out <- unname(done)
-        done <<- list()
-        out
-      },
-      close = function() done <<- list()
-    )
-  }), class = "bayesim_backend")
+  structure(
+    list(name = "inline", open = function(worker) {
+      done <- list()
+      list(
+        capacity = 1L,
+        submit = function(id, job) {
+          done[[id]] <<- list(
+            id = id,
+            value = wrap(function() worker(job), job)
+          )
+        },
+        poll = function() {
+          out <- unname(done)
+          done <<- list()
+          out
+        },
+        close = function() {
+          done <<- list()
+        }
+      )
+    }),
+    class = "bayesim_backend"
+  )
 }
 
 # Stop a run that waits on a claim more than `limit` times.
 local_wait_limit <- function(limit, first = NULL, env = parent.frame()) {
   busy <- bayesim:::.claim_busy
   n <- 0L
-  local_mocked_bindings(.claim_busy = function(...) {
-    n <<- n + 1L
-    if (n > limit) stop("the run kept waiting on a claim")
-    if (n == 1L && !is.null(first)) first()
-    busy(...)
-  }, .package = "bayesim", .env = env)
+  local_mocked_bindings(
+    .claim_busy = function(...) {
+      n <<- n + 1L
+      if (n > limit) {
+        stop("the run kept waiting on a claim")
+      }
+      if (n == 1L && !is.null(first)) {
+        first()
+      }
+      busy(...)
+    },
+    .package = "bayesim",
+    .env = env
+  )
 }
 
 test_that("a run uses a busy job's record as soon as another process has published it", {
@@ -534,7 +711,10 @@ test_that("a run uses a busy job's record as soon as another process has publish
   run_study(s, 1, path = other)
   # Another process holds every claim and keeps it. It publishes its records
   # while this run waits.
-  local_mocked_bindings(.claim = function(...) NULL, .claim_busy = function(...) TRUE)
+  local_mocked_bindings(
+    .claim = function(...) NULL,
+    .claim_busy = function(...) TRUE
+  )
   local_wait_limit(100L, first = function() {
     dirs <- list.dirs(other, recursive = FALSE)
     file.copy(dirs[basename(dirs) != "claims"], path, recursive = TRUE)
@@ -571,8 +751,11 @@ test_that("a worker judges a claim with the timeout of the process that runs the
 mutating_study <- function(make, change) {
   force(make)
   force(change)
-  s <- study("shared", data.frame(condition_id = "a"),
-             function(condition, context) make())
+  s <- study(
+    "shared",
+    data.frame(condition_id = "a"),
+    function(condition, context) make()
+  )
   s <- with_methods(
     s,
     first = study_method(function(data, context) {
@@ -581,9 +764,14 @@ mutating_study <- function(make, change) {
     }),
     second = study_method(function(data, context) list(x = data$x))
   )
-  with_measure(s, "x", function(artifacts, context) {
-    data.frame(value = artifacts$fit$x)
-  }, needs = "fit")
+  with_measure(
+    s,
+    "x",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$x)
+    },
+    needs = "fit"
+  )
 }
 
 seen_by <- function(run, method) {
@@ -597,7 +785,9 @@ test_that("a job does not see what another job did to an environment dataset", {
       e$x <- 1
       e
     },
-    function(data) data$x <- 99
+    function(data) {
+      data$x <- 99
+    }
   )
   for (kept in list(character(), "data")) {
     run <- run_study(with_retention(s, kept), 1)
@@ -638,9 +828,14 @@ test_that("a job does not see what another job did to the prepared value", {
     }),
     second = study_method(function(data, context) list(x = context$prepared$x))
   )
-  s <- with_measure(s, "x", function(artifacts, context) {
-    data.frame(value = artifacts$fit$x)
-  }, needs = "fit")
+  s <- with_measure(
+    s,
+    "x",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$x)
+    },
+    needs = "fit"
+  )
   run <- run_study(s, 1)
   expect_equal(seen_by(run, "second"), 1)
 })
@@ -648,18 +843,30 @@ test_that("a job does not see what another job did to the prepared value", {
 test_that("a job does not see what another job did to a captured environment", {
   state <- new.env()
   state$n <- 0
-  s <- study("captured", data.frame(condition_id = "a"), function(condition, context) 1)
+  s <- study(
+    "captured",
+    data.frame(condition_id = "a"),
+    function(condition, context) 1
+  )
   # The fit reads `state` and changes it through a local name. An assignment
   # to `state$n` itself would make codetools treat `state` as a local
   # variable, and capture would not copy it.
-  s <- with_methods(s, m = study_method(function(data, context) {
-    counter <- state
-    counter$n <- counter$n + 1
-    list(n = counter$n)
-  }))
-  s <- with_measure(s, "n", function(artifacts, context) {
-    data.frame(value = artifacts$fit$n)
-  }, needs = "fit")
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) {
+      counter <- state
+      counter$n <- counter$n + 1
+      list(n = counter$n)
+    })
+  )
+  s <- with_measure(
+    s,
+    "n",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$n)
+    },
+    needs = "fit"
+  )
   run <- run_study(s, 3)
   expect_equal(run$measurements$value, c(1, 1, 1))
 })
@@ -669,14 +876,28 @@ test_that("a job does not see what another job did to a captured environment", {
 test_that("a run that newly keeps the data writes the datasets before its records", {
   path <- withr::local_tempfile()
   flag <- withr::local_tempfile()
-  s <- study("keep", data.frame(condition_id = "a"), function(condition, context) {
-    if (file.exists(flag)) stop("no data")
-    rnorm(2)
-  })
-  s <- with_methods(s, m = study_method(function(data, context) list(v = data[[1]])))
-  s <- with_measure(s, "v", function(artifacts, context) {
-    data.frame(value = artifacts$fit$v)
-  }, needs = "fit")
+  s <- study(
+    "keep",
+    data.frame(condition_id = "a"),
+    function(condition, context) {
+      if (file.exists(flag)) {
+        stop("no data")
+      }
+      rnorm(2)
+    }
+  )
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) list(v = data[[1]]))
+  )
+  s <- with_measure(
+    s,
+    "v",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$v)
+    },
+    needs = "fit"
+  )
   run_study(s, 2, path = path)
   kept <- run_study(with_retention(s, "data"), 2, path = path)
   datasets <- list.files(file.path(path, "datasets"), recursive = TRUE)
@@ -708,10 +929,18 @@ test_that("a run reuses every saved measurement of a fit, whichever record holds
   run_study(with_measure(s, "one", one, needs = "fit"), 1, path = path)
   run_study(with_measure(s, "two", two, needs = "fit"), 1, path = path)
   unlink(calls)
-  both <- with_measure(with_measure(s, "one", one, needs = "fit"), "two", two, needs = "fit")
+  both <- with_measure(
+    with_measure(s, "one", one, needs = "fit"),
+    "two",
+    two,
+    needs = "fit"
+  )
   run <- run_study(both, 1, path = path)
   expect_equal(nrow(run$measurements), 2)
-  expect_equal(noted(calls, "fit") + noted(calls, "one") + noted(calls, "two"), 0)
+  expect_equal(
+    noted(calls, "fit") + noted(calls, "one") + noted(calls, "two"),
+    0
+  )
 })
 
 # S14 --------------------------------------------------------------------------------
@@ -729,10 +958,15 @@ test_that("a run with nothing to do opens no backend", {
 test_that("comparisons of saved measurements are stored under the records they read", {
   path <- withr::local_tempfile()
   calls <- withr::local_tempfile()
-  s <- with_comparison(noted_study(calls), "count", function(results, artifacts, context) {
-    cat("count\n", file = calls, append = TRUE)
-    data.frame(value = nrow(results))
-  }, by = character())
+  s <- with_comparison(
+    noted_study(calls),
+    "count",
+    function(results, artifacts, context) {
+      cat("count\n", file = calls, append = TRUE)
+      data.frame(value = nrow(results))
+    },
+    by = character()
+  )
   first <- run_study(s, 2, path = path)
   expect_equal(noted(calls, "count"), 1)
   second <- run_study(s, 2, path = path)
@@ -748,22 +982,39 @@ test_that("comparisons of saved measurements are stored under the records they r
 # A fit whose artifact holds an environment. Callback `first` changes the
 # environment; callback `second` reads it.
 env_fit_study <- function() {
-  s <- study("inputs", data.frame(condition_id = "a"), function(condition, context) 1)
-  with_methods(s, m = study_method(function(data, context) {
-    e <- new.env()
-    e$x <- 1
-    list(e = e)
-  }))
+  s <- study(
+    "inputs",
+    data.frame(condition_id = "a"),
+    function(condition, context) 1
+  )
+  with_methods(
+    s,
+    m = study_method(function(data, context) {
+      e <- new.env()
+      e$x <- 1
+      list(e = e)
+    })
+  )
 }
 
 test_that("a measurement does not see what another measurement did to an artifact", {
-  s <- with_measure(env_fit_study(), "first", function(artifacts, context) {
-    artifacts$fit$e$x <- 99
-    data.frame(value = artifacts$fit$e$x)
-  }, needs = "fit")
-  s <- with_measure(s, "second", function(artifacts, context) {
-    data.frame(value = artifacts$fit$e$x)
-  }, needs = "fit")
+  s <- with_measure(
+    env_fit_study(),
+    "first",
+    function(artifacts, context) {
+      artifacts$fit$e$x <- 99
+      data.frame(value = artifacts$fit$e$x)
+    },
+    needs = "fit"
+  )
+  s <- with_measure(
+    s,
+    "second",
+    function(artifacts, context) {
+      data.frame(value = artifacts$fit$e$x)
+    },
+    needs = "fit"
+  )
   for (kept in list(character(), "fit")) {
     m <- run_study(with_retention(s, kept), 1)$measurements
     expect_equal(m$value[m$measurement == "first"], 99)
@@ -772,13 +1023,23 @@ test_that("a measurement does not see what another measurement did to an artifac
 })
 
 test_that("a comparison does not see what another comparison did to an artifact", {
-  s <- with_comparison(env_fit_study(), "first", function(results, artifacts, context) {
-    artifacts$m$fit$e$x <- 99
-    data.frame(value = artifacts$m$fit$e$x)
-  }, needs = "fit")
-  s <- with_comparison(s, "second", function(results, artifacts, context) {
-    data.frame(value = artifacts$m$fit$e$x)
-  }, needs = "fit")
+  s <- with_comparison(
+    env_fit_study(),
+    "first",
+    function(results, artifacts, context) {
+      artifacts$m$fit$e$x <- 99
+      data.frame(value = artifacts$m$fit$e$x)
+    },
+    needs = "fit"
+  )
+  s <- with_comparison(
+    s,
+    "second",
+    function(results, artifacts, context) {
+      data.frame(value = artifacts$m$fit$e$x)
+    },
+    needs = "fit"
+  )
   for (kept in list(character(), "fit")) {
     cmp <- run_study(with_retention(s, kept), 1)$comparisons
     expect_equal(cmp$value[cmp$comparison == "first"], 99)
@@ -791,16 +1052,26 @@ test_that("a comparison does not see what another comparison did to an artifact"
 test_that("a comparison job computes only what its missing comparisons need", {
   path <- withr::local_tempfile()
   calls <- withr::local_tempfile()
-  s <- with_comparison(noted_study(calls), "spread", function(results, artifacts, context) {
-    data.frame(value = stats::sd(artifacts$m$fit$draws))
-  }, needs = "fit")
+  s <- with_comparison(
+    noted_study(calls),
+    "spread",
+    function(results, artifacts, context) {
+      data.frame(value = stats::sd(artifacts$m$fit$draws))
+    },
+    needs = "fit"
+  )
   run_study(s, 1, path = path)
   expect_equal(noted(calls, "fit"), 1)
   # A new comparison reads only the dataset. The stored comparison needs the
   # fit, which the store did not keep; the run must not fit again for it.
-  s <- with_comparison(s, "size", function(results, artifacts, context) {
-    data.frame(value = length(artifacts$m$data))
-  }, needs = "data")
+  s <- with_comparison(
+    s,
+    "size",
+    function(results, artifacts, context) {
+      data.frame(value = length(artifacts$m$data))
+    },
+    needs = "data"
+  )
   run <- run_study(s, 1, path = path)
   cmp <- run$comparisons
   expect_equal(cmp$value[cmp$comparison == "size"], 3)

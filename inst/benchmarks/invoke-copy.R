@@ -44,7 +44,8 @@ holder <- function(payload) {
   list(env = e)
 }
 
-invoke <- function(x) bayesim:::.invoke("benchmark", function(v) NULL, v = x)
+invoke_fn <- get(".invoke", asNamespace("bayesim"))
+invoke <- function(x) invoke_fn("benchmark", function(v) NULL, v = x)
 predicate <- if (exists(".holds_reference", asNamespace("bayesim"))) {
   get(".holds_reference", asNamespace("bayesim"))
 }
@@ -60,16 +61,30 @@ measure_copy <- function(label, make, reps = 5L) {
   gc(reset = TRUE)
   invoke(x)
   peak <- sum(gc()[, 6L]) - base
-  times <- vapply(seq_len(reps), function(i) {
-    system.time(invoke(x), gcFirst = TRUE)[["elapsed"]]
-  }, numeric(1))
+  times <- vapply(
+    seq_len(reps),
+    function(i) {
+      system.time(invoke(x), gcFirst = TRUE)[["elapsed"]]
+    },
+    numeric(1)
+  )
   us <- NA_real_
   copied <- NA
   if (!is.null(predicate)) {
     n <- 1000L
-    us <- stats::median(vapply(1:5, function(i) {
-      system.time(for (j in seq_len(n)) predicate(x))[["elapsed"]] / n * 1e6
-    }, numeric(1)))
+    us <- stats::median(vapply(
+      1:5,
+      function(i) {
+        system.time(
+          for (j in seq_len(n)) {
+            predicate(x)
+          }
+        )[["elapsed"]] /
+          n *
+          1e6
+      },
+      numeric(1)
+    ))
     copied <- predicate(x)
   }
   data.frame(
@@ -87,20 +102,30 @@ if (part %in% c("copy", "all")) {
     "draws 4 x 1000 x 100" = function() draws(100),
     "draws 4 x 1000 x 1000" = function() draws(1000),
     "draws 4 x 1000 x 10000" = function() draws(10000),
-    "list of 10 draws x 100" = function() replicate(10, draws(100), simplify = FALSE),
-    "list of 10 draws x 1000" = function() replicate(10, draws(1000), simplify = FALSE),
+    "list of 10 draws x 100" = function() {
+      replicate(10, draws(100), simplify = FALSE)
+    },
+    "list of 10 draws x 1000" = function() {
+      replicate(10, draws(1000), simplify = FALSE)
+    },
     "data frame 1e6 x 10" = function() {
-      as.data.frame(replicate(10, rnorm(1e6), simplify = FALSE),
-                    col.names = paste0("v", 1:10))
+      as.data.frame(
+        replicate(10, rnorm(1e6), simplify = FALSE),
+        col.names = paste0("v", 1:10)
+      )
     },
     "data.table 1e6 x 10" = function() {
-      if (!requireNamespace("data.table", quietly = TRUE)) return(NULL)
+      if (!requireNamespace("data.table", quietly = TRUE)) {
+        return(NULL)
+      }
       data.table::as.data.table(replicate(10, rnorm(1e6), simplify = FALSE))
     },
     "env holding draws x 1000" = function() holder(draws(1000)),
     "env holding data frame 1e6 x 10" = function() {
-      holder(as.data.frame(replicate(10, rnorm(1e6), simplify = FALSE),
-                           col.names = paste0("v", 1:10)))
+      holder(as.data.frame(
+        replicate(10, rnorm(1e6), simplify = FALSE),
+        col.names = paste0("v", 1:10)
+      ))
     }
   )
   rows <- lapply(names(cases), function(nm) measure_copy(nm, cases[[nm]]))
@@ -112,20 +137,39 @@ if (part %in% c("copy", "all")) {
 # besides the data and the contexts. The fit here only draws random numbers; a real fit
 # takes longer, so the share of the copy in a real study is smaller.
 if (part %in% c("study", "all")) {
-  s <- study("copy", data.frame(condition_id = "a"), function(condition, context) 1)
-  s <- with_methods(s, m = study_method(function(data, context) {
-    list(draws = array(rnorm(4e6), c(1000, 4, 1000)))
-  }))
+  s <- study(
+    "copy",
+    data.frame(condition_id = "a"),
+    function(condition, context) 1
+  )
+  s <- with_methods(
+    s,
+    m = study_method(function(data, context) {
+      list(draws = array(rnorm(4e6), c(1000, 4, 1000)))
+    })
+  )
   for (i in 1:5) {
-    s <- with_measure(s, paste0("m", i), function(artifacts, context) {
-      data.frame(value = mean(artifacts$fit$draws))
-    }, needs = "fit")
+    s <- with_measure(
+      s,
+      paste0("m", i),
+      function(artifacts, context) {
+        data.frame(value = mean(artifacts$fit$draws))
+      },
+      needs = "fit"
+    )
   }
-  times <- vapply(1:3, function(i) {
-    path <- tempfile()
-    on.exit(unlink(path, recursive = TRUE))
-    system.time(run_study(s, 100, path = path, progress = FALSE), gcFirst = TRUE)[["elapsed"]]
-  }, numeric(1))
+  times <- vapply(
+    1:3,
+    function(i) {
+      path <- tempfile()
+      on.exit(unlink(path, recursive = TRUE))
+      system.time(
+        run_study(s, 100, path = path, progress = FALSE),
+        gcFirst = TRUE
+      )[["elapsed"]]
+    },
+    numeric(1)
+  )
   cat(sprintf(
     "study: 100 jobs x 5 measurements, bayesim from %s: runs %s s, median %.2f s\n",
     dirname(find.package("bayesim")),

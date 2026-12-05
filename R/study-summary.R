@@ -38,8 +38,13 @@ summarise_study <- function(
     )
   }
   what <- match.arg(what)
-  if (!is.null(target_mcse) &&
-      (!is.numeric(target_mcse) || length(target_mcse) != 1L || !(target_mcse > 0))) {
+  if (
+    !is.null(target_mcse) &&
+      (!is.numeric(target_mcse) ||
+        length(target_mcse) != 1L ||
+        is.na(target_mcse) ||
+        target_mcse <= 0)
+  ) {
     cli::cli_abort("{.arg target_mcse} must be one positive number.")
   }
   rows <- x[[what]]
@@ -56,32 +61,43 @@ summarise_study <- function(
   } else {
     if (!"condition_id" %in% names(rows) && "dataset_id" %in% names(rows)) {
       lookup <- unique(x$attempts[c("dataset_id", "condition_id")])
-      rows$condition_id <- lookup$condition_id[match(rows$dataset_id, lookup$dataset_id)]
+      rows$condition_id <- lookup$condition_id[match(
+        rows$dataset_id,
+        lookup$dataset_id
+      )]
     }
-    keys <- intersect(c("condition_id", "comparison", "method_id", "reference"), names(rows))
+    keys <- intersect(
+      c("condition_id", "comparison", "method_id", "reference"),
+      names(rows)
+    )
     rows$.summary <- "mean"
   }
   keys <- unique(c(keys, intersect("target", names(rows)), by))
   unknown <- setdiff(keys, names(rows))
   if (length(unknown)) {
-    cli::cli_abort("Unknown {.arg by} columns: {paste(unknown, collapse = ', ')}.")
+    cli::cli_abort(
+      "Unknown {.arg by} columns: {paste(unknown, collapse = ', ')}."
+    )
   }
   rows <- rows[!is.na(rows$value), , drop = FALSE]
   g <- group_ids(rows, keys)
   first <- match(unique(g), g)
   out <- rows[first, keys, drop = FALSE]
-  stats <- lapply(split(seq_len(nrow(rows)), factor(g, levels = unique(g))), function(i) {
-    v <- rows$value[i]
-    n <- length(v)
-    m <- mean(v)
-    se <- if (n > 1L) stats::sd(v) / sqrt(n) else NA_real_
-    if (identical(rows$.summary[[i[[1L]]]], "rmse")) {
-      est <- sqrt(m)
-      c(n, est, if (est > 0) se / (2 * est) else NA_real_)
-    } else {
-      c(n, m, se)
+  stats <- lapply(
+    split(seq_len(nrow(rows)), factor(g, levels = unique(g))),
+    function(i) {
+      v <- rows$value[i]
+      n <- length(v)
+      m <- mean(v)
+      se <- if (n > 1L) stats::sd(v) / sqrt(n) else NA_real_
+      if (identical(rows$.summary[[i[[1L]]]], "rmse")) {
+        est <- sqrt(m)
+        c(n, est, if (est > 0) se / (2 * est) else NA_real_)
+      } else {
+        c(n, m, se)
+      }
     }
-  })
+  )
   stats <- do.call(rbind, c(list(matrix(numeric(), 0L, 3L)), stats))
   out$n <- as.integer(stats[, 1L])
   out$estimate <- stats[, 2L]

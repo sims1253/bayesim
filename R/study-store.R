@@ -60,7 +60,12 @@
 # changes.
 
 .store_kinds <- c(
-  "fits", "artifacts", "transient", "datasets", "prepared", "comparisons"
+  "fits",
+  "artifacts",
+  "transient",
+  "datasets",
+  "prepared",
+  "comparisons"
 )
 
 # Store trace ----------------------------------------------------------------
@@ -90,7 +95,9 @@
   .store_trace$op <- character()
   .store_trace$path <- character()
   .store_trace$on <- TRUE
-  on.exit(.store_trace$on <- FALSE)
+  on.exit({
+    .store_trace$on <- FALSE
+  })
   value <- expr
   list(
     value = value,
@@ -125,7 +132,8 @@
     # An earlier open that stopped before the marker was in place leaves
     # only entries that the store itself makes. They are not foreign.
     entries <- list.files(path, all.files = TRUE, no.. = TRUE)
-    own <- entries %in% c(.store_kinds, "claims", "bayesim-store") |
+    own <- entries %in%
+      c(.store_kinds, "claims", "bayesim-store") |
       startsWith(entries, ".tmp-")
     if (dir.exists(path) && !all(own)) {
       cli::cli_abort(c(
@@ -261,7 +269,9 @@
       return(invisible(FALSE))
     }
   }
-  cli::cli_abort("Could not publish {.path {path}}: the link to its temporary file failed.")
+  cli::cli_abort(
+    "Could not publish {.path {path}}: the link to its temporary file failed."
+  )
 }
 
 # Make a hard link `to` of `from`. FALSE when it fails, also when `to`
@@ -278,7 +288,9 @@
 
 # Delete store files that this process wrote and no longer uses.
 .store_delete <- function(paths) {
-  for (p in paths) .trace_op("delete", p)
+  for (p in paths) {
+    .trace_op("delete", p)
+  }
   unlink(paths)
 }
 
@@ -289,8 +301,16 @@
 .tmp_counter <- new.env(parent = emptyenv())
 .tmp_name <- function(base) {
   paste0(
-    ".tmp-", .host(), "-", Sys.getpid(), "-", .process_nonce(), "-",
-    .next_tmp_id(), "-", base
+    ".tmp-",
+    .host(),
+    "-",
+    Sys.getpid(),
+    "-",
+    .process_nonce(),
+    "-",
+    .next_tmp_id(),
+    "-",
+    base
   )
 }
 
@@ -394,13 +414,10 @@
 # Whether store files exist. Every probe of the store for a record goes
 # through here, so that the trace counts it.
 .store_has <- function(paths) {
-  for (p in paths) .trace_op("probe", p)
+  for (p in paths) {
+    .trace_op("probe", p)
+  }
   file.exists(paths)
-}
-
-# Read a record if it exists; NULL otherwise.
-.read_if <- function(path) {
-  if (.store_has(path)) .read_payload(path) else NULL
 }
 
 # Publish `value` at `path` unless a record is there. Returns the payload
@@ -485,7 +502,9 @@
     if (!.claim_stale(old, timeout)) {
       return(NULL)
     }
-    if (suppressWarnings(file.rename(file.path(dir, old), file.path(dir, token)))) {
+    if (
+      suppressWarnings(file.rename(file.path(dir, old), file.path(dir, token)))
+    ) {
       return(won())
     }
   }
