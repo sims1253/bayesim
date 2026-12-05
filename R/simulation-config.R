@@ -670,19 +670,26 @@ capture_function_signature <- function(fn) {
       # directly in formals (e.g. via `formals<-`) is canonicalized first so
       # deparse() does not collapse distinct objects to `<object>` and stays
       # stable across S7 versions.
-      args_hash <- digest::digest(
-        deparse(
-          canonicalize_s7(args),
-          control = c(
-            "keepInteger",
-            "keepNA",
-            "niceNames",
-            "showAttributes",
-            "hexNumeric"
-          )
-        ),
-        algo = "xxhash64"
-      )
+      args_hash <- if (needs_canonicalization(args)) {
+        digest::digest(
+          canonicalize_s7(args, strip_srcref = TRUE),
+          algo = "xxhash64"
+        )
+      } else {
+        digest::digest(
+          deparse(
+            args,
+            control = c(
+              "keepInteger",
+              "keepNA",
+              "niceNames",
+              "showAttributes",
+              "hexNumeric"
+            )
+          ),
+          algo = "xxhash64"
+        )
+      }
 
       # Hash the values of closure-captured free variables. The body hash
       # alone is identical for two functions whose bodies match but whose
@@ -866,40 +873,52 @@ needs_canonicalization <- function(x, seen = NULL) {
   }
   if (is.null(seen)) {
     seen <- new.env(parent = emptyenv())
-    seen$envs <- list()
   }
   if (is.environment(x)) {
     if (!is_user_env(x)) {
       return(FALSE)
     }
-    for (i in seq_along(seen$envs)) {
-      if (identical(.subset2(seen$envs, i), x)) {
-        return(FALSE)
-      }
+    addr <- rlang::obj_address(x)
+    if (exists(addr, envir = seen, inherits = FALSE)) {
+      return(FALSE)
     }
-    seen$envs[[length(seen$envs) + 1L]] <- x
+    assign(addr, TRUE, envir = seen)
     if (attrs_need_canonicalization(x, seen)) {
       return(TRUE)
     }
-    for (nm in ls(x, all.names = TRUE)) {
-      if (bindingIsActive(nm, x)) {
-        next
-      }
-      val <- tryCatch(
-        {
-          if (identical(get(nm, envir = x, inherits = FALSE), quote(expr = ))) {
-            MISSING_BINDING_SENTINEL
-          } else {
-            get(nm, envir = x, inherits = FALSE)
+    nms <- ls(x, all.names = TRUE)
+    if (length(nms) > 0L) {
+      active <- rlang::env_binding_are_active(x, nms)
+      lazy <- rlang::env_binding_are_lazy(x, nms)
+      for (i in seq_along(nms)) {
+        nm <- nms[[i]]
+        if (active[[i]]) {
+          if (needs_canonicalization(activeBindingFunction(nm, x), seen)) {
+            return(TRUE)
           }
-        },
-        error = function(e) MISSING_BINDING_SENTINEL
-      )
-      if (
-        !identical(val, MISSING_BINDING_SENTINEL) &&
-          needs_canonicalization(val, seen)
-      ) {
-        return(TRUE)
+          next
+        }
+        if (lazy[[i]]) {
+          next
+        }
+        val <- tryCatch(
+          {
+            if (
+              identical(get(nm, envir = x, inherits = FALSE), quote(expr = ))
+            ) {
+              MISSING_BINDING_SENTINEL
+            } else {
+              get(nm, envir = x, inherits = FALSE)
+            }
+          },
+          error = function(e) MISSING_BINDING_SENTINEL
+        )
+        if (
+          !identical(val, MISSING_BINDING_SENTINEL) &&
+            needs_canonicalization(val, seen)
+        ) {
+          return(TRUE)
+        }
       }
     }
     par <- parent.env(x)
@@ -942,15 +961,33 @@ needs_canonicalization <- function(x, seen = NULL) {
   FALSE
 }
 
+#' Look up an already-canonicalized environment in `seen`
+#' @noRd
+find_seen_env <- function(x, seen) {
+  addr <- rlang::obj_address(x)
+  if (exists(addr, envir = seen, inherits = FALSE)) {
+    get(addr, envir = seen, inherits = FALSE)
+  } else {
+    NULL
+  }
+}
+
 #' Canonicalize attributes of `x` without S3 dispatch
 #' @noRd
-canonicalize_attrs_build <- function(x, seen, drop_srcref = FALSE) {
+canonicalize_attrs_build <- function(
+  x,
+  seen,
+  drop_srcref = FALSE,
+  strip_srcref = FALSE,
+  plain_s7_state = FALSE
+) {
   attrs <- attributes(x)
   if (is.null(attrs)) {
     return(NULL)
   }
   nms <- names(attrs)
-  if (drop_srcref && !is.null(nms)) {
+  drop <- drop_srcref || strip_srcref
+  if (drop && !is.null(nms)) {
     keep <- !(nms %in% SRCREF_ATTR_NAMES)
     attrs <- attrs[keep]
     nms <- names(attrs)
@@ -966,7 +1003,12 @@ canonicalize_attrs_build <- function(x, seen, drop_srcref = FALSE) {
     } else if (!is.null(nms) && nms[i] %in% SRCREF_ATTR_NAMES) {
       out[i] <- list(.subset2(attrs, i))
     } else {
-      out[i] <- list(canonicalize_s7_build(.subset2(attrs, i), seen))
+      out[i] <- list(canonicalize_s7_build(
+        .subset2(attrs, i),
+        seen,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      ))
     }
   }
   out
@@ -974,28 +1016,51 @@ canonicalize_attrs_build <- function(x, seen, drop_srcref = FALSE) {
 
 #' Build a canonicalized copy of a user environment (cycle-safe, sorted keys)
 #' @noRd
-canonicalize_env_build <- function(x, seen, include_attrs = TRUE) {
-  for (i in seq_along(seen$orig)) {
-    if (identical(.subset2(seen$orig, i), x)) {
-      return(.subset2(seen$copy, i))
-    }
+canonicalize_env_build <- function(
+  x,
+  seen,
+  include_attrs = TRUE,
+  s7_env = FALSE,
+  strip_srcref = FALSE,
+  plain_s7_state = FALSE
+) {
+  existing <- find_seen_env(x, seen)
+  if (!is.null(existing)) {
+    return(existing)
   }
-  out_env <- new.env(parent = emptyenv())
-  idx <- length(seen$orig) + 1L
-  seen$orig[[idx]] <- x
-  seen$copy[[idx]] <- out_env
+
+  nms <- sort(ls(x, all.names = TRUE), method = "radix")
+  active <- if (length(nms) > 0L) {
+    rlang::env_binding_are_active(x, nms)
+  } else {
+    logical(0)
+  }
+  lazy <- if (length(nms) > 0L) {
+    rlang::env_binding_are_lazy(x, nms)
+  } else {
+    logical(0)
+  }
+  has_lazy <- any(lazy)
+
+  out_env <- if (has_lazy) {
+    cloned <- rlang::env_clone(x, parent = emptyenv())
+    attributes(cloned) <- NULL
+    cloned
+  } else {
+    new.env(parent = emptyenv())
+  }
+
+  assign(rlang::obj_address(x), out_env, envir = seen)
 
   par <- parent.env(x)
   new_par <- if (is_user_env(par)) {
-    par_in_seen <- FALSE
-    for (i in seq_along(seen$orig)) {
-      if (identical(.subset2(seen$orig, i), par)) {
-        par_in_seen <- TRUE
-        break
-      }
-    }
-    if (par_in_seen || needs_canonicalization(par)) {
-      canonicalize_env_build(par, seen, include_attrs = TRUE)
+    if (!is.null(find_seen_env(par, seen)) || needs_canonicalization(par)) {
+      canonicalize_s7_build(
+        par,
+        seen,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      )
     } else {
       par
     }
@@ -1004,9 +1069,25 @@ canonicalize_env_build <- function(x, seen, include_attrs = TRUE) {
   }
   parent.env(out_env) <- new_par
 
-  nms <- sort(ls(x, all.names = TRUE), method = "radix")
-  for (nm in nms) {
-    if (bindingIsActive(nm, x)) {
+  for (i in seq_along(nms)) {
+    nm <- nms[[i]]
+    if (lazy[[i]]) {
+      next
+    }
+    if (active[[i]]) {
+      if (has_lazy) {
+        rm(list = nm, envir = out_env)
+      }
+      makeActiveBinding(
+        nm,
+        canonicalize_s7_build(
+          activeBindingFunction(nm, x),
+          seen,
+          strip_srcref = strip_srcref,
+          plain_s7_state = plain_s7_state
+        ),
+        out_env
+      )
       next
     }
     val <- tryCatch(
@@ -1020,13 +1101,44 @@ canonicalize_env_build <- function(x, seen, include_attrs = TRUE) {
       error = function(e) MISSING_BINDING_SENTINEL
     )
     if (identical(val, MISSING_BINDING_SENTINEL)) {
-      assign(nm, quote(expr = ), envir = out_env)
+      if (!has_lazy) {
+        assign(nm, quote(expr = ), envir = out_env)
+      }
     } else {
-      assign(nm, canonicalize_s7_build(val, seen), envir = out_env)
+      new_val <- canonicalize_s7_build(
+        val,
+        seen,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      )
+      if (!has_lazy || !identical(new_val, val)) {
+        assign(nm, new_val, envir = out_env)
+      }
     }
   }
-  if (include_attrs) {
-    new_attrs <- canonicalize_attrs_build(x, seen, drop_srcref = TRUE)
+
+  if (s7_env) {
+    state <- s7_object_state(x)
+    props <- lapply(
+      state,
+      canonicalize_s7_build,
+      seen = seen,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
+    attr(out_env, "bayesim_s7_state") <- list(
+      class = class(x)[1],
+      properties = props
+    )
+    attr(out_env, "class") <- NULL
+  } else if (include_attrs) {
+    new_attrs <- canonicalize_attrs_build(
+      x,
+      seen,
+      drop_srcref = TRUE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     if (!is.null(new_attrs)) {
       attributes(out_env) <- new_attrs
     }
@@ -1036,7 +1148,12 @@ canonicalize_env_build <- function(x, seen, include_attrs = TRUE) {
 
 #' Recursive builder for [canonicalize_s7()]
 #' @noRd
-canonicalize_s7_build <- function(x, seen) {
+canonicalize_s7_build <- function(
+  x,
+  seen,
+  strip_srcref = FALSE,
+  plain_s7_state = FALSE
+) {
   if (missing(x) || identical(x, quote(expr = ))) {
     return(quote(expr = ))
   }
@@ -1044,21 +1161,41 @@ canonicalize_s7_build <- function(x, seen) {
     return(NULL)
   }
   if (S7::S7_inherits(x)) {
+    if (is.environment(x)) {
+      return(canonicalize_env_build(
+        x,
+        seen,
+        include_attrs = FALSE,
+        s7_env = TRUE,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      ))
+    }
     state <- s7_object_state(x)
     res <- list(
       class = class(x)[1],
-      properties = lapply(state, canonicalize_s7_build, seen = seen)
+      properties = lapply(
+        state,
+        canonicalize_s7_build,
+        seen = seen,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      )
     )
     if (!identical(typeof(x), typeof(S7::S7_object()))) {
-      if (is.environment(x)) {
-        res$data <- canonicalize_env_build(x, seen, include_attrs = FALSE)
-      } else {
-        base_data <- S7::S7_data(x)
-        if (!is.null(base_data) && !is.null(attributes(base_data))) {
-          attributes(base_data) <- NULL
-        }
-        res$data <- canonicalize_s7_build(base_data, seen)
+      base_data <- S7::S7_data(x)
+      if (!is.null(base_data) && !is.null(attributes(base_data))) {
+        attributes(base_data) <- NULL
       }
+      res$data <- canonicalize_s7_build(
+        base_data,
+        seen,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      )
+    }
+    if (plain_s7_state) {
+      return(res)
     }
     return(structure(res, class = "bayesim_s7_state"))
   }
@@ -1066,30 +1203,62 @@ canonicalize_s7_build <- function(x, seen) {
     if (!is_user_env(x)) {
       return(x)
     }
-    for (i in seq_along(seen$orig)) {
-      if (identical(.subset2(seen$orig, i), x)) {
-        return(.subset2(seen$copy, i))
-      }
+    existing <- find_seen_env(x, seen)
+    if (!is.null(existing)) {
+      return(existing)
     }
     if (!needs_canonicalization(x)) {
       return(x)
     }
-    return(canonicalize_env_build(x, seen, include_attrs = TRUE))
+    return(canonicalize_env_build(
+      x,
+      seen,
+      include_attrs = TRUE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    ))
   }
   if (is.function(x)) {
-    if (is.primitive(x) || !needs_canonicalization(x)) {
+    if (is.primitive(x)) {
+      return(x)
+    }
+    needs_can <- needs_canonicalization(x)
+    if (!needs_can && !strip_srcref) {
       return(x)
     }
     out <- x
-    new_fmls <- canonicalize_s7_build(formals(x), seen)
-    new_bdy <- canonicalize_s7_build(body(x), seen)
+    new_fmls <- canonicalize_s7_build(
+      formals(x),
+      seen,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
+    new_bdy <- canonicalize_s7_build(
+      body(x),
+      seen,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     env <- environment(x)
-    new_env <- if (is_user_env(env)) {
-      canonicalize_s7_build(env, seen)
+    new_env <- if (
+      is_user_env(env) && (needs_can || !is.null(find_seen_env(env, seen)))
+    ) {
+      canonicalize_s7_build(
+        env,
+        seen,
+        strip_srcref = strip_srcref,
+        plain_s7_state = plain_s7_state
+      )
     } else {
       env
     }
-    new_attrs <- canonicalize_attrs_build(x, seen, drop_srcref = TRUE)
+    new_attrs <- canonicalize_attrs_build(
+      x,
+      seen,
+      drop_srcref = TRUE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     if (!identical(new_fmls, formals(x))) {
       formals(out) <- new_fmls
     }
@@ -1101,16 +1270,28 @@ canonicalize_s7_build <- function(x, seen) {
     return(out)
   }
   if (is.pairlist(x)) {
-    out <- vector("list", length(x))
-    for (i in seq_along(x)) {
-      if (identical(.subset2(x, i), quote(expr = ))) {
+    raw <- if (is.object(x)) unclass(x) else x
+    out <- vector("list", length(raw))
+    for (i in seq_along(raw)) {
+      if (identical(.subset2(raw, i), quote(expr = ))) {
         out[i] <- list(quote(expr = ))
       } else {
-        out[i] <- list(canonicalize_s7_build(.subset2(x, i), seen))
+        out[i] <- list(canonicalize_s7_build(
+          .subset2(raw, i),
+          seen,
+          strip_srcref = strip_srcref,
+          plain_s7_state = plain_s7_state
+        ))
       }
     }
     res <- as.pairlist(out)
-    attributes(res) <- canonicalize_attrs_build(x, seen, drop_srcref = TRUE)
+    attributes(res) <- canonicalize_attrs_build(
+      x,
+      seen,
+      drop_srcref = TRUE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     return(res)
   }
   if (is.call(x)) {
@@ -1119,13 +1300,24 @@ canonicalize_s7_build <- function(x, seen) {
     for (i in seq_along(raw)) {
       if (!identical(.subset2(raw, i), quote(expr = ))) {
         el <- .subset2(raw, i)
-        new_el <- canonicalize_s7_build(el, seen)
+        new_el <- canonicalize_s7_build(
+          el,
+          seen,
+          strip_srcref = strip_srcref,
+          plain_s7_state = plain_s7_state
+        )
         if (!identical(new_el, el)) {
           out[i] <- list(new_el)
         }
       }
     }
-    attributes(out) <- canonicalize_attrs_build(x, seen, drop_srcref = TRUE)
+    attributes(out) <- canonicalize_attrs_build(
+      x,
+      seen,
+      drop_srcref = TRUE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     return(out)
   }
   if (is.expression(x)) {
@@ -1135,11 +1327,22 @@ canonicalize_s7_build <- function(x, seen) {
       if (identical(.subset2(raw, i), quote(expr = ))) {
         out[i] <- list(quote(expr = ))
       } else {
-        out[i] <- list(canonicalize_s7_build(.subset2(raw, i), seen))
+        out[i] <- list(canonicalize_s7_build(
+          .subset2(raw, i),
+          seen,
+          strip_srcref = strip_srcref,
+          plain_s7_state = plain_s7_state
+        ))
       }
     }
     res <- as.expression(out)
-    attributes(res) <- canonicalize_attrs_build(x, seen, drop_srcref = TRUE)
+    attributes(res) <- canonicalize_attrs_build(
+      x,
+      seen,
+      drop_srcref = TRUE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     return(res)
   }
   if (is.list(x)) {
@@ -1154,20 +1357,37 @@ canonicalize_s7_build <- function(x, seen) {
         out[i] <- list(NULL)
       } else if (!identical(.subset2(raw, i), quote(expr = ))) {
         el <- .subset2(raw, i)
-        new_el <- canonicalize_s7_build(el, seen)
+        new_el <- canonicalize_s7_build(
+          el,
+          seen,
+          strip_srcref = strip_srcref,
+          plain_s7_state = plain_s7_state
+        )
         if (!identical(new_el, el)) {
           out[i] <- list(new_el)
         }
       }
     }
-    attributes(out) <- canonicalize_attrs_build(x, seen, drop_srcref = FALSE)
+    attributes(out) <- canonicalize_attrs_build(
+      x,
+      seen,
+      drop_srcref = FALSE,
+      strip_srcref = strip_srcref,
+      plain_s7_state = plain_s7_state
+    )
     return(out)
   }
   if (is.null(attributes(x))) {
     return(x)
   }
   out <- x
-  attributes(out) <- canonicalize_attrs_build(x, seen, drop_srcref = FALSE)
+  attributes(out) <- canonicalize_attrs_build(
+    x,
+    seen,
+    drop_srcref = FALSE,
+    strip_srcref = strip_srcref,
+    plain_s7_state = plain_s7_state
+  )
   out
 }
 
@@ -1178,29 +1398,38 @@ canonicalize_s7_build <- function(x, seen) {
 #' canonicalized underlying base payload. Also normalizes wall-clock `timing`
 #' on `bayesim_fit_result` objects in the hash-only copy without mutating live
 #' runtime objects. Walks lists, pairlists, calls, expressions, functions,
-#' user environments (cycle-safe), and attributes without S3 dispatch. Values
-#' containing no S7 objects (and no `bayesim_fit_result` timing to normalize)
-#' are returned untouched so existing hashes remain byte-identical.
+#' user environments (cycle-safe, preserving active bindings and unevaluated
+#' promises), and attributes without S3 dispatch. Values containing no S7
+#' objects (and no `bayesim_fit_result` timing to normalize) are returned
+#' untouched so existing hashes remain byte-identical.
 #'
 #' @param x Any R object, expression, or pairlist.
+#' @param strip_srcref Logical; if `TRUE`, strip `srcref`/`srcfile`/`wholeSrcref`
+#'   attributes recursively even on nested closures without S7 objects.
+#' @param plain_s7_state Logical; if `TRUE`, omit the `"bayesim_s7_state"` S3
+#'   class from canonicalized S7 lists so `jsonlite::toJSON()` can serialize
+#'   nested S7 properties.
 #'
 #' @return A version-independent representation of `x`.
 #'
 #' @noRd
-canonicalize_s7 <- function(x) {
+canonicalize_s7 <- function(x, strip_srcref = FALSE, plain_s7_state = FALSE) {
   if (missing(x) || identical(x, quote(expr = ))) {
     return(quote(expr = ))
   }
   if (is.null(x)) {
     return(NULL)
   }
-  if (!needs_canonicalization(x)) {
+  if (!strip_srcref && !needs_canonicalization(x)) {
     return(x)
   }
   seen <- new.env(parent = emptyenv())
-  seen$orig <- list()
-  seen$copy <- list()
-  canonicalize_s7_build(x, seen)
+  canonicalize_s7_build(
+    x,
+    seen,
+    strip_srcref = strip_srcref,
+    plain_s7_state = plain_s7_state
+  )
 }
 
 #' Capture Fitter Specification
@@ -1219,6 +1448,9 @@ capture_fitter_spec <- function(fitter) {
 
   if (S7::S7_inherits(fitter)) {
     props <- s7_object_state(fitter)
+    if (needs_canonicalization(props)) {
+      props <- canonicalize_s7(props, plain_s7_state = TRUE)
+    }
 
     return(list(
       class = class(fitter)[1],
@@ -1248,6 +1480,9 @@ capture_metrics_spec <- function(metrics) {
   specs <- lapply(metrics, function(m) {
     if (S7::S7_inherits(m)) {
       props <- s7_object_state(m)
+      if (needs_canonicalization(props)) {
+        props <- canonicalize_s7(props, plain_s7_state = TRUE)
+      }
 
       list(
         class = class(m)[1],
