@@ -42,7 +42,9 @@
 # finds only those names on a worker. A top-level new.env() and an R6
 # object whose class was defined at top level have the global environment
 # as an ancestor; they are captured, not refused, and this limit applies to
-# them.
+# them. On the sequential in-process backend, runtime arguments that
+# reference `.GlobalEnv` (such as top-level formulas) share the session's
+# `.GlobalEnv`; full `.GlobalEnv` isolation is provided by worker backends.
 #
 # The names that a closure reads are its free variables, as codetools finds
 # them, and every name that its code can read before it assigns it. A

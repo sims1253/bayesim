@@ -239,3 +239,55 @@ test_that(".holds_reference() ignores S3 [[, length, and as.list methods", {
   }, v = x)
   expect_equal(e$x, 1)
 })
+
+# S46 --------------------------------------------------------------------------------
+
+test_that("data.table alias across arguments stays an alias in .invoke() while isolating caller", {
+  skip_if_not_installed("data.table")
+  x <- data.table::data.table(a = 1:3, b = c("x", "y", "z"))
+  res <- bayesim:::.invoke("t", function(a, b) {
+    data.table::set(a, 1L, "a", 42L)
+    list(
+      same_addr = identical(rlang::obj_address(a), rlang::obj_address(b$inner)),
+      a_val = a$a[[1L]],
+      b_val = b$inner$a[[1L]]
+    )
+  }, a = x, b = list(inner = x))
+  expect_true(res$same_addr)
+  expect_identical(res$a_val, 42L)
+  expect_identical(res$b_val, 42L)
+  expect_identical(x$a[[1L]], 1L)
+})
+
+test_that("data.frame alias across arguments stays an alias in .invoke() while isolating caller", {
+  skip_if_not_installed("data.table")
+  x <- data.frame(a = 1:3, b = c("x", "y", "z"))
+  res <- bayesim:::.invoke("t", function(a, b) {
+    data.table::set(a, 1L, "a", 42L)
+    list(
+      same_addr = identical(rlang::obj_address(a), rlang::obj_address(b$inner)),
+      a_val = a$a[[1L]],
+      b_val = b$inner$a[[1L]]
+    )
+  }, a = x, b = list(inner = x))
+  expect_true(res$same_addr)
+  expect_identical(res$a_val, 42L)
+  expect_identical(res$b_val, 42L)
+  expect_identical(x$a[[1L]], 1L)
+})
+
+test_that("data.frame shared between a plain arg and a reference-holding arg stays an alias", {
+  skip_if_not_installed("data.table")
+  x <- data.frame(a = 1:3)
+  e <- payload()
+  res <- bayesim:::.invoke("t", function(a, b) {
+    data.table::set(a, 1L, "a", 42L)
+    list(
+      same_addr = identical(rlang::obj_address(a), rlang::obj_address(b$inner)),
+      b_val = b$inner$a[[1L]]
+    )
+  }, a = x, b = list(inner = x, env = e))
+  expect_true(res$same_addr)
+  expect_identical(res$b_val, 42L)
+  expect_identical(x$a[[1L]], 1L)
+})

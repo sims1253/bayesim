@@ -71,6 +71,13 @@
 # set(), setDT() and setattr(), for example), reaches the caller or another
 # callback (invariant 5). The callback's return value becomes the input of
 # later callbacks only through another call of .invoke().
+#
+# Known limit (sequential backend): runtime arguments are not refused when
+# they reference `.GlobalEnv` (for example top-level formulas such as
+# `y ~ x` in `fit_grid()`). On the sequential in-process backend, callbacks
+# therefore share the session's `.GlobalEnv` (just as `assign(..., envir =
+# .GlobalEnv)` does); full `.GlobalEnv` isolation is provided by worker
+# backends.
 .invoke <- function(stream, fn, ...) {
   seed <- .stream_seed(stream)
   args <- .isolate(list(...))
@@ -80,27 +87,251 @@
   .with_stream(seed, do.call(fn, args, quote = TRUE))
 }
 
-# Copies of the arguments of one call. An argument without a reference
-# object is duplicated in memory, which is fast and keeps compact row names.
-# The arguments that hold a reference object are copied together, as one
-# graph, so that an environment that two of them share is shared by their
-# copies too.
+# Copies of the arguments of one call, memoized by object identity
+# (`rlang::obj_address()`) so shared mutable objects (`data.table`,
+# environments, lists, data frames) map to the same fresh copy across
+# arguments while remaining isolated from the caller.
 .isolate <- function(args) {
   refs <- vapply(args, .holds_reference, logical(1))
   if (any(refs)) {
-    args[refs] <- .copy_graph(args[refs])
+    .copy_graph(args)
+  } else {
+    .copy_plain(args)
   }
-  for (i in which(!refs)) {
-    if (!is.null(args[[i]])) {
-      args[[i]] <- .copy_plain(args[[i]])
-    }
-  }
-  args
 }
 
-.copy_graph <- function(x) unserialize(serialize(x, NULL))
+.copy_graph <- function(x) {
+  memo <- new.env(parent = emptyenv())
+  roots <- new.env(parent = emptyenv())
+  .copy_memo(x, memo, roots)
+}
 
-.copy_plain <- function(x) rlang::duplicate(x, shallow = FALSE)
+.copy_plain <- function(x) {
+  memo <- new.env(parent = emptyenv())
+  roots <- new.env(parent = emptyenv())
+  .copy_memo(x, memo, roots)
+}
+
+.is_package_imports_env <- function(env) {
+  nm <- environmentName(env)
+  if (!startsWith(nm, "imports:")) {
+    return(FALSE)
+  }
+  pkg <- sub("^imports:", "", nm)
+  pkg %in% loadedNamespaces() && identical(env, parent.env(asNamespace(pkg)))
+}
+
+.is_invoke_shared_env <- function(env) {
+  .is_shared_env(env) || identical(env, globalenv()) || .is_package_imports_env(env)
+}
+
+.copy_memo <- function(x, memo, roots) {
+  if (is.null(x)) {
+    return(NULL)
+  }
+  type <- typeof(x)
+  if (type %in% c("symbol", "builtin", "special")) {
+    return(x)
+  }
+  if (type == "environment") {
+    if (.is_invoke_shared_env(x)) {
+      return(x)
+    }
+    addr <- rlang::obj_address(x)
+    hit <- get0(addr, envir = memo, inherits = FALSE)
+    if (!is.null(hit)) {
+      return(hit)
+    }
+    cp <- new.env(parent = emptyenv())
+    assign(addr, x, envir = roots)
+    assign(addr, cp, envir = memo)
+    .copy_env_into(x, cp, memo, roots)
+    return(cp)
+  }
+  addr <- rlang::obj_address(x)
+  hit <- get0(addr, envir = memo, inherits = FALSE)
+  if (!is.null(hit)) {
+    return(hit)
+  }
+  if (type %in% c("logical", "integer", "double", "complex", "character", "raw")) {
+    attrs <- attributes(x)
+    if (is.null(attrs)) {
+      cp <- rlang::duplicate(x, shallow = FALSE)
+    } else {
+      cp <- rlang::duplicate(x, shallow = TRUE)
+      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+      attributes(cp) <- new_attrs
+      if (isS4(x)) {
+        cp <- asS4(cp)
+      }
+    }
+    assign(addr, x, envir = roots)
+    assign(addr, cp, envir = memo)
+    return(cp)
+  }
+  if (type %in% c("list", "expression", "language", "pairlist")) {
+    raw <- .raw_container(x)
+    parts <- if (type == "list") {
+      rlang::duplicate(raw, shallow = TRUE)
+    } else {
+      as.list.default(raw)
+    }
+    for (i in seq_along(parts)) {
+      if (!is.symbol(.subset2(parts, i))) {
+        parts[i] <- list(.copy_memo(.subset2(parts, i), memo, roots))
+      }
+    }
+    cp <- switch(type,
+      language = as.call(parts),
+      pairlist = as.pairlist(parts),
+      expression = as.expression(parts),
+      parts
+    )
+    is_dt <- type == "list" && inherits(x, "data.table")
+    rn <- if (type == "list") .row_names_info(x, 0L)
+    x_attr_src <- x
+    if (!is.null(rn)) {
+      attr(x_attr_src, "row.names") <- NULL
+    }
+    attrs <- attributes(x_attr_src)
+    if (type %in% c("language", "pairlist") && !is.null(attrs)) {
+      # Tags were already preserved via names(parts) in as.call()/as.pairlist().
+      attrs$names <- NULL
+    }
+    if (length(attrs)) {
+      if (is_dt && ".internal.selfref" %in% names(attrs)) {
+        attrs[[".internal.selfref"]] <- NULL
+      }
+      new_attrs <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+      if (!is.null(rn)) {
+        new_attrs$row.names <- .copy_memo(rn, memo, roots)
+      }
+      if (type %in% c("language", "pairlist")) {
+        for (nm in names(new_attrs)) {
+          attr(cp, nm) <- new_attrs[[nm]]
+        }
+      } else {
+        attributes(cp) <- new_attrs
+      }
+    } else if (!is.null(rn)) {
+      attr(cp, "row.names") <- .copy_memo(rn, memo, roots)
+    }
+    if (isS4(x)) {
+      cp <- asS4(cp)
+    }
+    if (is_dt && requireNamespace("data.table", quietly = TRUE)) {
+      cp <- data.table::setalloccol(cp)
+    }
+    assign(addr, x, envir = roots)
+    assign(addr, cp, envir = memo)
+    return(cp)
+  }
+  if (type == "S4") {
+    cp <- rlang::duplicate(x, shallow = TRUE)
+    attrs <- attributes(x)
+    if (!is.null(attrs)) {
+      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+    }
+    cp <- asS4(cp)
+    assign(addr, x, envir = roots)
+    assign(addr, cp, envir = memo)
+    return(cp)
+  }
+  if (type == "closure") {
+    env <- environment(x)
+    env_cp <- if (.is_invoke_shared_env(env)) {
+      env
+    } else {
+      env_addr <- rlang::obj_address(env)
+      existing <- get0(env_addr, envir = memo, inherits = FALSE)
+      if (!is.null(existing)) {
+        existing
+      } else {
+        shell <- new.env(parent = emptyenv())
+        assign(env_addr, env, envir = roots)
+        assign(env_addr, shell, envir = memo)
+        shell
+      }
+    }
+    fl <- formals(x)
+    bd <- body(x)
+    fl_cp <- .copy_memo(fl, memo, roots)
+    bd_cp <- .copy_memo(bd, memo, roots)
+    cp <- rlang::duplicate(x, shallow = TRUE)
+    environment(cp) <- env_cp
+    if (!identical(rlang::obj_address(fl_cp), rlang::obj_address(fl))) {
+      formals(cp, envir = env_cp) <- fl_cp
+    }
+    if (!identical(rlang::obj_address(bd_cp), rlang::obj_address(bd))) {
+      body(cp, envir = env_cp) <- bd_cp
+    }
+    attrs <- attributes(x)
+    if (!is.null(attrs)) {
+      attributes(cp) <- lapply(attrs, .copy_memo, memo = memo, roots = roots)
+    }
+    if (isS4(x)) {
+      cp <- asS4(cp)
+    }
+    assign(addr, x, envir = roots)
+    assign(addr, cp, envir = memo)
+    if (!.is_invoke_shared_env(env) &&
+        is.null(get0(paste0("done:", rlang::obj_address(env)), envir = memo, inherits = FALSE))) {
+      .copy_env_into(env, env_cp, memo, roots)
+    }
+    return(cp)
+  }
+  cp <- unserialize(serialize(x, NULL))
+  assign(addr, x, envir = roots)
+  assign(addr, cp, envir = memo)
+  cp
+}
+
+.copy_env_into <- function(src, dst, memo, roots) {
+  done_key <- paste0("done:", rlang::obj_address(src))
+  if (isTRUE(get0(done_key, envir = memo, inherits = FALSE))) {
+    return(invisible())
+  }
+  assign(done_key, TRUE, envir = memo)
+  parent.env(dst) <- .copy_memo(parent.env(src), memo, roots)
+  locked_names <- character()
+  for (nm in ls(src, all.names = TRUE, sorted = FALSE)) {
+    if (bindingIsActive(nm, src)) {
+      fn <- activeBindingFunction(nm, src)
+      makeActiveBinding(nm, .copy_memo(fn, memo, roots), dst)
+    } else if (rlang::env_binding_are_lazy(src, nm)) {
+      code <- do.call(substitute, list(as.name(nm), src))
+      quo <- rlang::eval_bare(as.call(list(rlang::enquo0, as.name(nm))), src)
+      penv <- .copy_memo(rlang::quo_get_env(quo), memo, roots)
+      eval(call("delayedAssign", nm, code, eval.env = penv, assign.env = dst))
+    } else {
+      missing_sentinel <- new.env(parent = emptyenv())
+      val <- tryCatch(get(nm, envir = src, inherits = FALSE), error = function(e) missing_sentinel)
+      if (identical(val, missing_sentinel)) {
+        assign(nm, quote(expr = ), envir = dst)
+      } else {
+        assign(nm, .copy_memo(val, memo, roots), envir = dst)
+      }
+    }
+    if (bindingIsLocked(nm, src)) {
+      locked_names <- c(locked_names, nm)
+    }
+  }
+  attrs <- attributes(src)
+  for (nm in names(attrs)) {
+    attr(dst, nm) <- .copy_memo(attrs[[nm]], memo, roots)
+  }
+  if (isS4(src)) {
+    dst <- asS4(dst)
+    assign(rlang::obj_address(src), dst, envir = memo)
+  }
+  for (nm in locked_names) {
+    lockBinding(nm, dst)
+  }
+  if (environmentIsLocked(src)) {
+    lockEnvironment(dst, bindings = FALSE)
+  }
+  invisible()
+}
 
 # Types whose values hold no reference object in themselves. Their
 # attributes are checked separately.
