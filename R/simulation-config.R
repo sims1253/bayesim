@@ -655,7 +655,9 @@ capture_function_signature <- function(fn) {
       }
 
       args <- formals(fn)
-      body_hash <- digest::digest(capture.output(print(body(fn))))
+      body_hash <- digest::digest(capture.output(print(canonicalize_s7(
+        body(fn)
+      ))))
 
       # Hash the default expressions as well (#102): two generators that
       # differ only in a default argument generate different data but used
@@ -664,10 +666,13 @@ capture_function_signature <- function(fn) {
       # stored as the empty symbol and deparses distinctly from an explicit
       # default. Deparse exactly (hex doubles, 1L vs 1) so a change below
       # print precision or of type still changes the hash; deparse ignores
-      # srcref, so the text is stable across sessions.
+      # srcref, so the text is stable across sessions. Any S7 object embedded
+      # directly in formals (e.g. via `formals<-`) is canonicalized first so
+      # deparse() does not collapse distinct objects to `<object>` and stays
+      # stable across S7 versions.
       args_hash <- digest::digest(
         deparse(
-          args,
+          canonicalize_s7(args),
           control = c(
             "keepInteger",
             "keepNA",
@@ -717,7 +722,10 @@ capture_function_signature <- function(fn) {
             captured,
             function(name) {
               tryCatch(
-                digest::digest(get(name, envir = env), algo = "xxhash64"),
+                digest::digest(
+                  canonicalize_s7(get(name, envir = env)),
+                  algo = "xxhash64"
+                ),
                 error = function(e) NA_character_
               )
             },
@@ -753,14 +761,19 @@ capture_function_signature <- function(fn) {
 
 #' Stored state of an S7 object
 #'
-#' Every attribute of the object, in stored order, except `class` and S7's
-#' own bookkeeping: `S7_class` before S7 1.0.0, and from 1.0.0 everything
-#' under S7's `_S7_` prefix (`_S7_class`, `_S7_version`). The prefix rather
-#' than a list of names keeps attributes that a later S7 adds under it out of
-#' component specs too. Attributes are kept rather than declared property
-#' names because a property with a custom getter and setter may store its
-#' value under another attribute name. Keeps component specs, and with them
-#' the fingerprint and the run manifest, the same across S7 versions.
+#' Every attribute of the object except `class` and S7's own bookkeeping:
+#' `S7_class` before S7 1.0.0, and from 1.0.0 everything under S7's `_S7_`
+#' prefix (`_S7_class`, `_S7_version`). The prefix rather than a list of names
+#' keeps attributes that a later S7 adds under it out of component specs too.
+#' Attributes are kept rather than declared property names because a property
+#' with a custom getter and setter may store its value under another attribute
+#' name. Attributes matching declared properties are ordered by the class's
+#' declared property order (`S7::prop_names(x)`), followed by any extra stored
+#' attributes in deterministic radix-sorted order, so clearing a property to
+#' `NULL` and setting it again produces the same attribute order under both
+#' S7 0.2.2 and S7 1.0.0 without changing the order of freshly constructed
+#' objects. Keeps component specs, and with them the fingerprint and the run
+#' manifest, the same across S7 versions.
 #'
 #' A property set to `NULL` after construction is dropped too. S7 0.2.2
 #' removed its attribute; S7 1.0.0 stores the marker symbol `\001NULL\001`
@@ -777,7 +790,104 @@ s7_object_state <- function(x) {
   nms <- names(attrs)
   attrs <- attrs[!(nms %in% c("class", "S7_class") | startsWith(nms, "_S7_"))]
   s7_null <- as.name("\001NULL\001")
-  Filter(function(value) !identical(value, s7_null), attrs)
+  attrs <- Filter(function(value) !identical(value, s7_null), attrs)
+  if (length(attrs) == 0L) {
+    return(attrs)
+  }
+  declared <- S7::prop_names(x)
+  ordered_names <- c(
+    intersect(declared, names(attrs)),
+    sort(setdiff(names(attrs), declared), method = "radix")
+  )
+  attrs[ordered_names]
+}
+
+#' Canonicalize S7 objects for version-independent hashing
+#'
+#' Recursively replaces any S7 object with a plain S3 list holding its primary
+#' class name and [s7_object_state()]. Values containing no S7 objects are
+#' returned untouched so existing hashes remain unchanged.
+#'
+#' @param x Any R object, expression, or pairlist.
+#'
+#' @return A version-independent representation of `x`.
+#'
+#' @noRd
+canonicalize_s7 <- function(x) {
+  if (missing(x) || identical(x, quote(expr = ))) {
+    return(quote(expr = ))
+  }
+  if (is.null(x)) {
+    return(NULL)
+  }
+  if (S7::S7_inherits(x)) {
+    state <- s7_object_state(x)
+    return(structure(
+      list(
+        class = class(x)[1],
+        properties = lapply(state, canonicalize_s7)
+      ),
+      class = "bayesim_s7_state"
+    ))
+  }
+  if (is.pairlist(x)) {
+    changed <- FALSE
+    out <- vector("list", length(x))
+    names(out) <- names(x)
+    for (i in seq_along(x)) {
+      if (identical(x[[i]], quote(expr = ))) {
+        out[i] <- list(quote(expr = ))
+      } else {
+        el <- x[[i]]
+        new_el <- canonicalize_s7(el)
+        if (!identical(new_el, el)) {
+          changed <- TRUE
+        }
+        out[i] <- list(new_el)
+      }
+    }
+    if (!changed) {
+      return(x)
+    }
+    return(as.pairlist(out))
+  }
+  if (is.call(x)) {
+    changed <- FALSE
+    out <- x
+    for (i in seq_along(x)) {
+      if (!identical(x[[i]], quote(expr = ))) {
+        el <- x[[i]]
+        new_el <- canonicalize_s7(el)
+        if (!identical(new_el, el)) {
+          changed <- TRUE
+          out[[i]] <- new_el
+        }
+      }
+    }
+    if (!changed) {
+      return(x)
+    }
+    return(out)
+  }
+  if (is.list(x)) {
+    changed <- FALSE
+    out <- x
+    for (i in seq_along(x)) {
+      if (!identical(x[[i]], quote(expr = ))) {
+        el <- x[[i]]
+        new_el <- canonicalize_s7(el)
+        if (!identical(new_el, el)) {
+          changed <- TRUE
+          out[i] <- list(new_el)
+        }
+      }
+    }
+    if (!changed) {
+      return(x)
+    }
+    return(out)
+  }
+  x
 }
 
 #' Capture Fitter Specification

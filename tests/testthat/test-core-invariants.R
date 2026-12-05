@@ -327,3 +327,171 @@ test_that("a property set to NULL after construction is left out of the spec", {
     expected
   )
 })
+
+test_that("clearing a property to NULL and restoring it preserves spec JSON order", {
+  # Under S7 0.2.2, assigning NULL removes the attribute so re-assigning appends
+  # it at the end; under S7 1.0.0, it updates in place. Ordering by declared
+  # property order keeps spec JSON and fingerprints identical on both versions.
+  stan_code <- "parameters { real theta; } model { theta ~ normal(0, 1); }"
+  stan_data <- function(data_bundle, fit_spec) list()
+  built <- CmdStanFitter(
+    stan_code = stan_code,
+    stan_data = stan_data,
+    init = 0.5
+  )
+  cycled <- CmdStanFitter(
+    stan_code = stan_code,
+    stan_data = stan_data,
+    init = 0.5
+  )
+  cycled@init <- NULL
+  cycled@init <- 0.5
+
+  OffsetMetric <- S7::new_class(
+    "OffsetMetric",
+    parent = Metric,
+    properties = list(
+      name = S7::new_property(S7::class_character, default = "offset"),
+      offset = S7::new_property(S7::class_any, default = NULL)
+    )
+  )
+  metric_built <- OffsetMetric(offset = 1)
+  metric_cycled <- OffsetMetric(offset = 1)
+  metric_cycled@offset <- NULL
+  metric_cycled@offset <- 1
+
+  make_config <- function(fitter, metric) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "m"),
+      data_generator = function(data_spec, task_ctx) {
+        list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+      },
+      fitter = fitter,
+      metrics = list(metric),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+  as_json <- function(spec) {
+    as.character(jsonlite::toJSON(
+      spec,
+      auto_unbox = TRUE,
+      digits = NA,
+      null = "null"
+    ))
+  }
+
+  expect_identical(
+    bayesim:::capture_fitter_spec(cycled),
+    bayesim:::capture_fitter_spec(built)
+  )
+  expect_identical(
+    as_json(bayesim:::capture_fitter_spec(cycled)),
+    as_json(bayesim:::capture_fitter_spec(built))
+  )
+  expect_identical(
+    as_json(bayesim:::capture_metrics_spec(list(metric_cycled))),
+    as_json(bayesim:::capture_metrics_spec(list(metric_built)))
+  )
+  expect_identical(
+    config_fingerprint(make_config(cycled, metric_cycled)),
+    config_fingerprint(make_config(built, metric_built))
+  )
+})
+
+test_that("generator fingerprinting hashes closure-captured and formals-embedded S7 objects", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  # 1. Closure-captured S7 default (`fitter = f`)
+  make_captured <- function(n_draws, cycle_init = FALSE) {
+    f <- LinearRegressionFitter(n_draws = n_draws)
+    if (cycle_init) {
+      f@n_draws <- 99L
+      f@n_draws <- n_draws
+    }
+    function(data_spec, task_ctx, fitter = f) {
+      list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+    }
+  }
+  fp_cap_10 <- config_fingerprint(make_config(make_captured(10L)))
+  fp_cap_10_cycled <- config_fingerprint(make_config(make_captured(10L, TRUE)))
+  fp_cap_25 <- config_fingerprint(make_config(make_captured(25L)))
+
+  expect_identical(fp_cap_10, fp_cap_10_cycled)
+  expect_false(identical(fp_cap_10, fp_cap_25))
+
+  # 2. forward_sim_generator() captures an S7 fitter and pilot fit result
+  set.seed(1)
+  pilot <- list(
+    train = data.frame(x = stats::rnorm(20), y = stats::rnorm(20)),
+    response = "y"
+  )
+  pred_gen <- function(ds, ctx) data.frame(x = stats::rnorm(ds$n))
+  fsg_10_a <- forward_sim_generator(
+    fitter = LinearRegressionFitter(n_draws = 10L),
+    fit_spec = list(formula = y ~ x),
+    pilot_bundle = pilot,
+    predictor_generator = pred_gen
+  )
+  fsg_10_b <- forward_sim_generator(
+    fitter = LinearRegressionFitter(n_draws = 10L),
+    fit_spec = list(formula = y ~ x),
+    pilot_bundle = pilot,
+    predictor_generator = pred_gen
+  )
+  fsg_25 <- forward_sim_generator(
+    fitter = LinearRegressionFitter(n_draws = 25L),
+    fit_spec = list(formula = y ~ x),
+    pilot_bundle = pilot,
+    predictor_generator = pred_gen
+  )
+  expect_identical(
+    config_fingerprint(make_config(fsg_10_a)),
+    config_fingerprint(make_config(fsg_10_b))
+  )
+  expect_false(identical(
+    config_fingerprint(make_config(fsg_10_a)),
+    config_fingerprint(make_config(fsg_25))
+  ))
+
+  # 3. S7 objects embedded directly in default arguments via `formals<-`
+  # Previously deparse() printed `<object>` for every S7 object, colliding
+  # distinct fitters onto the same defaults_hash and config_fingerprint.
+  base_gen <- function(data_spec, task_ctx, fitter = NULL) {
+    list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+  }
+  emb_10 <- base_gen
+  formals(emb_10)$fitter <- LinearRegressionFitter(n_draws = 10L)
+  emb_25 <- base_gen
+  formals(emb_25)$fitter <- LinearRegressionFitter(n_draws = 25L)
+  emb_other_class <- base_gen
+  formals(emb_other_class)$fitter <- BrmsFitter()
+
+  fp_emb_10 <- config_fingerprint(make_config(emb_10))
+  fp_emb_25 <- config_fingerprint(make_config(emb_25))
+  fp_emb_brms <- config_fingerprint(make_config(emb_other_class))
+
+  expect_false(identical(fp_emb_10, fp_emb_25))
+  expect_false(identical(fp_emb_10, fp_emb_brms))
+
+  # List of S7 objects embedded via `formals<-`
+  emb_m1 <- base_gen
+  formals(emb_m1)$fitter <- list(pred_rmse_metric())
+  emb_m2 <- base_gen
+  formals(emb_m2)$fitter <- list(pred_bias_metric())
+  expect_false(identical(
+    config_fingerprint(make_config(emb_m1)),
+    config_fingerprint(make_config(emb_m2))
+  ))
+})
