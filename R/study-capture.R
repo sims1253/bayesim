@@ -268,13 +268,34 @@
   for (name in .closure_names(f)) {
     .capture_name(name, env, state, path)
   }
+  orig_attrs <- attributes(copy)
+  orig_s4 <- isS4(copy)
+  fl <- formals(copy)
+  fl_cap <- .capture_value(fl, state, paste0("formals(", if (nzchar(path)) path else "value", ")"))
+  bd <- body(copy)
+  bd_cap <- .capture_value(bd, state, paste0("body(", if (nzchar(path)) path else "value", ")"))
+  rebuilt <- FALSE
+  if (!identical(fl_cap$value, fl)) {
+    formals(copy, envir = crate$copy) <- fl_cap$value
+    rebuilt <- TRUE
+  }
+  if (!identical(bd_cap$value, bd)) {
+    body(copy, envir = crate$copy) <- bd_cap$value
+    rebuilt <- TRUE
+  }
+  if (rebuilt) {
+    attributes(copy) <- orig_attrs
+    if (orig_s4) {
+      copy <- asS4(copy)
+    }
+  }
   attrs <- .capture_attributes(copy, state, path)
   copy <- attrs$value
   state$closures[[slot]]$copy <- copy
-  pkgs <- .radix_sort(unique(.qualified_packages(body(f))))
+  pkgs <- .radix_sort(unique(c(.qualified_packages(fl), .qualified_packages(bd))))
   .cap(copy, list(
     "closure",
-    .fn_shape(f),
+    list(formals = fl_cap$stable, body = bd_cap$stable),
     list("env", crate$slot),
     lapply(stats::setNames(nm = pkgs), .package_version),
     attrs$stable

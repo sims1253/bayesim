@@ -380,3 +380,51 @@ test_that("capture inspects list/call/pairlist parts without S3 dispatch", {
   e$x <- 2L
   expect_false(identical(bayesim:::.capture(y, "f", "y")$id, id1))
 })
+
+# S40 --------------------------------------------------------------------------------
+
+test_that("closure defaults and body are captured as values", {
+  p <- new.env(parent = baseenv())
+  p$v <- 1L
+  f <- function(e = NULL) e$v
+  formals(f) <- list(e = p)
+  cap <- bayesim:::.capture_function(f, "f")
+  expect_false(identical(formals(cap$fn)$e, p))
+  expect_identical(cap$fn(), 1L)
+  p$v <- 2L
+  expect_identical(cap$fn(), 1L)
+  expect_false(identical(identity_of(f), cap$id))
+
+  # External pointer in a closure default is refused.
+  g <- function(ptr = NULL) ptr
+  formals(g) <- list(ptr = new("externalptr"))
+  expect_error(bayesim:::.capture_function(g, "g"), "external pointer")
+
+  # Environment literal embedded directly in closure body is captured.
+  q <- new.env(parent = baseenv())
+  q$v <- 10L
+  h <- function() NULL
+  body(h) <- call("$", q, quote(v))
+  cap_h <- bayesim:::.capture_function(h, "h")
+  expect_identical(cap_h$fn(), 10L)
+  q$v <- 20L
+  expect_identical(cap_h$fn(), 10L)
+  expect_false(identical(identity_of(h), cap_h$id))
+})
+
+test_that("namespace dependencies in closure defaults are counted in identity", {
+  f <- function(x = stats::median(1:3)) x
+  # Changing the package version of a package only referenced in a default
+  # must change the closure identity.
+  local_mocked_bindings(
+    .package_version = function(pkg) if (pkg == "stats") "1.0.0" else "0.0.0",
+    .package = "bayesim"
+  )
+  id1 <- identity_of(f)
+  local_mocked_bindings(
+    .package_version = function(pkg) if (pkg == "stats") "2.0.0" else "0.0.0",
+    .package = "bayesim"
+  )
+  id2 <- identity_of(f)
+  expect_false(identical(id1, id2))
+})
