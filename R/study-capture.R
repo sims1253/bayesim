@@ -583,17 +583,18 @@
     return(invisible())
   }
   entry <- .capture_crate(if (inside) home else last, state)
-  .capture_fill(entry, name, home, state, .capture_path(path, name))
+  .capture_fill(entry, name, home, state, .capture_path(path, name), from_shared = !inside)
 }
 
-.capture_fill <- function(entry, name, home, state, path) {
+.capture_fill <- function(entry, name, home, state, path, from_shared = FALSE) {
   key <- paste(entry$slot, name, sep = "\r")
   if (!is.null(state$filled[[key]])) {
     return(invisible())
   }
   state$filled[[key]] <- TRUE
-  value <- if (.is_shared_env(home)) {
-    # Attached packages bind lazily loaded data; reading forces it.
+  shared_home <- from_shared || .is_shared_env(home)
+  value <- if (shared_home) {
+    # Attached packages and namespace imports bind lazily loaded exports; reading forces them.
     get(name, envir = home, inherits = FALSE)
   } else {
     .capture_binding(name, home, state, path)
@@ -601,7 +602,7 @@
   out <- .capture_value(value, state, path)
   assign(name, out$value, envir = entry$copy)
   assign(name, out$stable, envir = state$bound[[entry$slot]])
-  if (!.is_shared_env(home)) {
+  if (!shared_home) {
     slot_key <- as.character(entry$slot)
     orig <- get(slot_key, envir = state$env_originals, inherits = FALSE)
     if (.same_object(home, orig) && bindingIsLocked(name, home)) {
@@ -927,7 +928,11 @@
   if (isNamespace(env)) {
     nm <- getNamespaceName(env)
     return(is.character(nm) && length(nm) == 1L &&
-             nm %in% loadedNamespaces() && identical(env, asNamespace(nm)))
+             nm %in% loadedNamespaces() &&
+             identical(
+               get0(".__NAMESPACE__.", envir = env, inherits = FALSE),
+               get0(".__NAMESPACE__.", envir = asNamespace(nm), inherits = FALSE)
+             ))
   }
   nm <- environmentName(env)
   startsWith(nm, "package:") && nm %in% search() && identical(env, as.environment(nm))
