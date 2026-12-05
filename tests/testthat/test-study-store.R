@@ -841,7 +841,7 @@ test_that("a job does not see what another job did to the prepared value", {
 })
 
 test_that("a job does not see what another job did to a captured environment", {
-  state <- new.env()
+  state <- new.env(parent = baseenv())
   state$n <- 0
   s <- study(
     "captured",
