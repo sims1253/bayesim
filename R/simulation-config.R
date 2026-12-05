@@ -1210,11 +1210,11 @@ canonicalize_s7_build <- function(
   if (S7::S7_inherits(x)) {
     if (is.environment(x)) {
       if (plain_s7_state) {
-        addr <- rlang::obj_address(x)
-        if (exists(addr, envir = seen, inherits = FALSE)) {
+        plain_key <- paste0("plain:", rlang::obj_address(x))
+        if (exists(plain_key, envir = seen, inherits = FALSE)) {
           return(list("__bayesim_s7_cycle__" = TRUE))
         }
-        assign(addr, TRUE, envir = seen)
+        assign(plain_key, TRUE, envir = seen)
         nms <- sort(ls(x, all.names = TRUE), method = "radix")
         active <- if (length(nms) > 0L) {
           rlang::env_binding_are_active(x, nms)
@@ -1230,9 +1230,21 @@ canonicalize_s7_build <- function(
         for (i in seq_along(nms)) {
           nm <- nms[[i]]
           if (lazy[[i]]) {
-            bindings[[nm]] <- list("__bayesim_lazy_binding__" = TRUE)
+            bindings[nm] <- list(list("__bayesim_lazy_binding__" = TRUE))
           } else if (active[[i]]) {
-            bindings[[nm]] <- list("__bayesim_active_binding__" = TRUE)
+            act_hash <- tryCatch(
+              digest::digest(
+                canonicalize_s7(
+                  activeBindingFunction(nm, x),
+                  strip_srcref = TRUE
+                ),
+                algo = "xxhash64"
+              ),
+              error = function(e) NA_character_
+            )
+            bindings[nm] <- list(list(
+              "__bayesim_active_binding__" = act_hash
+            ))
           } else {
             val <- tryCatch(
               {
@@ -1249,15 +1261,15 @@ canonicalize_s7_build <- function(
               },
               error = function(e) MISSING_BINDING_SENTINEL
             )
-            bindings[[nm]] <- if (identical(val, MISSING_BINDING_SENTINEL)) {
-              list("__bayesim_missing_binding__" = TRUE)
+            bindings[nm] <- if (identical(val, MISSING_BINDING_SENTINEL)) {
+              list(list("__bayesim_missing_binding__" = TRUE))
             } else {
-              canonicalize_s7_build(
+              list(canonicalize_s7_build(
                 val,
                 seen,
                 strip_srcref = strip_srcref,
                 plain_s7_state = TRUE
-              )
+              ))
             }
           }
         }

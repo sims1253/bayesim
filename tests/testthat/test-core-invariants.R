@@ -1373,4 +1373,72 @@ test_that("S7 environments embedded in body or fitter properties hash and serial
     null = "null"
   ))
   expect_false(identical(config_fingerprint(cfg1), config_fingerprint(cfg2)))
+
+  # S19 edge cases: child env/closure referencing parent S7 env, NULL binding,
+  # and distinct active bindings inside nested S7 env
+  b_child <- BoxEnv(new.env(parent = emptyenv()), tag = "c")
+  child_env <- new.env(parent = b_child)
+  child_env$k <- 1L
+  b_child$child <- child_env
+  fn_in <- function() 1L
+  environment(fn_in) <- b_child
+  b_child$fn <- fn_in
+  cfg_child <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b_child),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  expect_no_error(config_fingerprint(cfg_child))
+
+  b_null <- BoxEnv(new.env(parent = emptyenv()), tag = "n")
+  b_null$x <- NULL
+  b_empty <- BoxEnv(new.env(parent = emptyenv()), tag = "n")
+  cfg_null <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b_null),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  cfg_empty <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b_empty),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  expect_false(identical(
+    config_fingerprint(cfg_null),
+    config_fingerprint(cfg_empty)
+  ))
+
+  b_act1 <- BoxEnv(new.env(parent = emptyenv()), tag = "a")
+  makeActiveBinding("v", function() 1L, b_act1)
+  b_act2 <- BoxEnv(new.env(parent = emptyenv()), tag = "a")
+  makeActiveBinding("v", function() 2L, b_act2)
+  cfg_act1 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b_act1),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  cfg_act2 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = EnvFitter(n_draws = 10L, extra = b_act2),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  expect_false(identical(
+    config_fingerprint(cfg_act1),
+    config_fingerprint(cfg_act2)
+  ))
 })
