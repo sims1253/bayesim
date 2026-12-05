@@ -428,3 +428,32 @@ test_that("namespace dependencies in closure defaults are counted in identity", 
   id2 <- identity_of(f)
   expect_false(identical(id1, id2))
 })
+
+# S41 --------------------------------------------------------------------------------
+
+test_that("recursive closure copies are finalized with captured attributes and formals", {
+  e <- new.env(parent = baseenv())
+  payload <- new.env(parent = baseenv())
+  payload$x <- 1L
+  f <- eval(quote(function(p = NULL) { wrapped; self }), e)
+  formals(f) <- list(p = payload)
+  attr(f, "payload") <- payload
+  e$self <- f
+  e$wrapped <- list(f = f)
+
+  cap <- bayesim:::.capture_function(f, "f")
+
+  # Mutating the original payload must not affect the recursive closure copy
+  # directly or after serialize/unserialize.
+  payload$x <- 99L
+  got_direct <- cap$fn()
+  got_rt <- unserialize(serialize(cap$fn, NULL))()
+  expect_false(identical(attr(got_direct, "payload"), payload))
+  expect_identical(attr(got_direct, "payload")$x, 1L)
+  expect_identical(formals(got_direct)$p$x, 1L)
+  expect_identical(attr(got_rt, "payload")$x, 1L)
+  expect_identical(formals(got_rt)$p$x, 1L)
+  # Also when reached through a list in the environment.
+  wrapped_fn <- environment(cap$fn)$wrapped$f
+  expect_identical(attr(wrapped_fn, "payload")$x, 1L)
+})

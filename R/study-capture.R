@@ -77,9 +77,13 @@
   state$meta <- list()
   state$bound <- list()
   state$closures <- list()
+  state$has_placeholders <- FALSE
   state$filled <- new.env(parent = emptyenv())
   state$bindings <- list()
   out <- .capture_value(x, state, name)
+  if (isTRUE(state$has_placeholders)) {
+    out$value <- .finalize_closures(out$value, state)
+  }
   .capture_check_size(out$value, state, name)
   list(value = out$value, id = .capture_id(out$stable, state))
 }
@@ -250,14 +254,24 @@
   }
   for (i in seq_along(state$closures)) {
     if (identical(state$closures[[i]]$original, f)) {
-      return(.cap(state$closures[[i]]$copy, list("closure", "seen", i)))
+      entry <- state$closures[[i]]
+      if (isTRUE(entry$done)) {
+        return(.cap(entry$copy, list("closure", "seen", i)))
+      }
+      state$has_placeholders <- TRUE
+      return(.cap(entry$placeholder, list("closure", "seen", i)))
     }
   }
   copy <- utils::removeSource(f)
   crate <- .capture_crate(env, state)
   environment(copy) <- crate$copy
   slot <- length(state$closures) + 1L
-  state$closures[[slot]] <- list(original = f, copy = copy)
+  state$closures[[slot]] <- list(
+    original = f,
+    copy = copy,
+    placeholder = new.env(parent = emptyenv()),
+    done = FALSE
+  )
   if (.uses_free_dots(f) && !is.null(.find_binding("...", env))) {
     .capture_refuse(
       state, .capture_path(path, "..."),
@@ -292,6 +306,7 @@
   attrs <- .capture_attributes(copy, state, path)
   copy <- attrs$value
   state$closures[[slot]]$copy <- copy
+  state$closures[[slot]]$done <- TRUE
   pkgs <- .radix_sort(unique(c(.qualified_packages(fl), .qualified_packages(bd))))
   .cap(copy, list(
     "closure",
@@ -300,6 +315,111 @@
     lapply(stats::setNames(nm = pkgs), .package_version),
     attrs$stable
   ))
+}
+
+# Replace temporary closure placeholders with their finalized copies across
+# the captured root value and every copied environment's bindings and
+# attributes.
+.finalize_closures <- function(root, state) {
+  map <- new.env(parent = emptyenv())
+  for (entry in state$closures) {
+    assign(rlang::obj_address(entry$placeholder), entry$copy, envir = map)
+  }
+  root <- .replace_placeholders(root, map)
+  for (entry in state$envs) {
+    e <- entry$copy
+    for (nm in ls(e, all.names = TRUE, sorted = FALSE)) {
+      old <- get(nm, envir = e, inherits = FALSE)
+      new <- .replace_placeholders(old, map)
+      if (!identical(new, old)) {
+        assign(nm, new, envir = e)
+      }
+    }
+    attrs <- attributes(e)
+    for (nm in names(attrs)) {
+      old <- attrs[[nm]]
+      new <- .replace_placeholders(old, map)
+      if (!identical(new, old)) {
+        attr(e, nm) <- new
+      }
+    }
+  }
+  for (nm in names(state$bindings)) {
+    state$bindings[[nm]] <- .replace_placeholders(state$bindings[[nm]], map)
+  }
+  root
+}
+
+.replace_placeholders <- function(x, map) {
+  if (is.null(x)) {
+    return(x)
+  }
+  type <- typeof(x)
+  if (type == "environment") {
+    hit <- get0(rlang::obj_address(x), envir = map, inherits = FALSE)
+    return(if (is.null(hit)) x else hit)
+  }
+  if (type == "closure") {
+    orig_attrs <- attributes(x)
+    orig_s4 <- isS4(x)
+    env <- environment(x)
+    fl <- formals(x)
+    fl_new <- .replace_placeholders(fl, map)
+    bd <- body(x)
+    bd_new <- .replace_placeholders(bd, map)
+    rebuilt <- FALSE
+    if (!identical(fl_new, fl)) {
+      formals(x, envir = env) <- fl_new
+      rebuilt <- TRUE
+    }
+    if (!identical(bd_new, bd)) {
+      body(x, envir = env) <- bd_new
+      rebuilt <- TRUE
+    }
+    if (rebuilt) {
+      attributes(x) <- orig_attrs
+      if (orig_s4) {
+        x <- asS4(x)
+      }
+    }
+  } else if (type %in% c("list", "expression", "language", "pairlist")) {
+    raw <- .raw_container(x)
+    parts <- if (type == "list") raw else as.list.default(raw)
+    changed <- FALSE
+    for (i in seq_along(parts)) {
+      if (is.symbol(.subset2(parts, i))) {
+        next
+      }
+      old <- .subset2(parts, i)
+      new <- .replace_placeholders(old, map)
+      if (!identical(new, old)) {
+        parts[i] <- list(new)
+        changed <- TRUE
+      }
+    }
+    if (changed) {
+      out <- switch(type,
+        language = as.call(parts),
+        pairlist = as.pairlist(parts),
+        expression = as.expression(parts),
+        parts
+      )
+      attributes(out) <- attributes(x)
+      if (isS4(x)) {
+        out <- asS4(out)
+      }
+      x <- out
+    }
+  }
+  attrs <- attributes(x)
+  for (nm in names(attrs)) {
+    old <- attrs[[nm]]
+    new <- .replace_placeholders(old, map)
+    if (!identical(new, old)) {
+      attr(x, nm) <- new
+    }
+  }
+  x
 }
 
 # The copy of `env`. Copies are made once per environment, and registered
