@@ -241,6 +241,9 @@ gen_probe <- function(x, seen = new.env(parent = emptyenv())) {
   attrs <- function(x) {
     a <- attributes(x)
     a$.Environment <- NULL
+    a$srcref <- NULL
+    a$srcfile <- NULL
+    a$wholeSrcref <- NULL
     if (!length(a)) {
       return("")
     }
