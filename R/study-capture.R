@@ -180,15 +180,14 @@
   .cap(attrs$value, list("data", type, isS4(x), data, attrs$stable))
 }
 
-# Strip S4 bit and attributes on a shallow copy so structural access cannot
-# dispatch S3/S4 methods. Pairlist and call tags live outside attributes and
-# stay intact.
+# Strip S4 bit and S3 class on a shallow copy so structural access cannot
+# dispatch S3/S4 methods. Pairlist and call tags stay intact.
 .raw_container <- function(x) {
   if (isS4(x)) {
     x <- asS4(x, FALSE)
   }
-  if (!is.null(attributes(x))) {
-    attributes(x) <- NULL
+  if (is.object(x)) {
+    x <- unclass(x)
   }
   x
 }
@@ -543,7 +542,7 @@
   if (.is_shared_env(env)) {
     return(.cap(env, .stable_shared_env(env)))
   }
-  for (name in .radix_sort(unique(all.names(x)))) {
+  for (name in .radix_sort(unique(.formula_names(x)))) {
     .capture_name(name, env, state, path)
   }
   crate <- .capture_crate(env, state)
@@ -721,10 +720,11 @@
   .radix_sort(unique(names))
 }
 
-# Every name that the code of `f` can read before it has surely assigned
-# it. An assignment counts only where it surely runs before what follows:
-# in a sequence, in both branches of an `if`, or as a loop variable.
-.free_reads <- function(f) {
+# Every name that an expression (a formula or a closure's formals/body) can
+# read before it has surely assigned it. An assignment counts only where it
+# surely runs before what follows: in a sequence, in both branches of an
+# `if`, or as a loop variable.
+.expr_reads <- function(expr, fl = NULL) {
   acc <- new.env(parent = emptyenv())
   acc$reads <- character()
   read <- function(name, assigned) {
@@ -735,7 +735,7 @@
   empty <- function(x) is.symbol(x) && !nzchar(as.character(x))
   each <- function(parts, assigned) {
     for (i in seq_along(parts)) {
-      if (!empty(parts[[i]])) walk(parts[[i]], assigned)
+      if (!empty(.subset2(parts, i))) walk(.subset2(parts, i), assigned)
     }
   }
   # The variable that a replacement such as `names(x$a) <- v` changes.
@@ -744,9 +744,13 @@
     if (is.symbol(x) || is.character(x)) as.character(x)
   }
   formals_of <- function(fl, assigned) {
-    inner <- union(assigned, names(fl))
-    for (i in seq_along(fl)) {
-      if (!empty(fl[[i]])) walk(fl[[i]], inner)
+    if (is.null(fl)) {
+      return(assigned)
+    }
+    raw_fl <- as.list.default(.raw_container(fl))
+    inner <- union(assigned, names(raw_fl))
+    for (i in seq_along(raw_fl)) {
+      if (!empty(.subset2(raw_fl, i))) walk(.subset2(raw_fl, i), inner)
     }
     inner
   }
@@ -758,12 +762,13 @@
     if (!is.call(x)) {
       return(assigned)
     }
-    head <- x[[1L]]
+    raw <- as.list.default(.raw_container(x))
+    head <- .subset2(raw, 1L)
     fn <- if (is.symbol(head)) as.character(head) else ""
-    parts <- as.list(x)[-1L]
+    parts <- raw[-1L]
     if (fn %in% c("<-", "=") && length(parts) == 2L) {
-      assigned <- walk(parts[[2L]], assigned)
-      target <- parts[[1L]]
+      assigned <- walk(.subset2(parts, 2L), assigned)
+      target <- .subset2(parts, 1L)
       if (is.call(target)) {
         # A replacement reads the variable and the other arguments.
         walk(target, assigned)
@@ -772,31 +777,31 @@
       return(if (is.null(var)) assigned else union(assigned, var))
     }
     if (fn == "<<-" && length(parts) == 2L) {
-      walk(parts[[2L]], assigned)
-      walk(parts[[1L]], character())
+      walk(.subset2(parts, 2L), assigned)
+      walk(.subset2(parts, 1L), character())
       return(assigned)
     }
     if (fn %in% c("{", "(")) {
       for (i in seq_along(parts)) {
-        if (!empty(parts[[i]])) assigned <- walk(parts[[i]], assigned)
+        if (!empty(.subset2(parts, i))) assigned <- walk(.subset2(parts, i), assigned)
       }
       return(assigned)
     }
     if (fn == "if") {
-      assigned <- walk(parts[[1L]], assigned)
-      yes <- walk(parts[[2L]], assigned)
-      no <- if (length(parts) > 2L) walk(parts[[3L]], assigned) else assigned
+      assigned <- walk(.subset2(parts, 1L), assigned)
+      yes <- walk(.subset2(parts, 2L), assigned)
+      no <- if (length(parts) > 2L) walk(.subset2(parts, 3L), assigned) else assigned
       return(intersect(yes, no))
     }
     if (fn == "for") {
-      var <- as.character(parts[[1L]])
-      assigned <- walk(parts[[2L]], assigned)
-      walk(parts[[3L]], union(assigned, var))
+      var <- as.character(.subset2(parts, 1L))
+      assigned <- walk(.subset2(parts, 2L), assigned)
+      walk(.subset2(parts, 3L), union(assigned, var))
       return(union(assigned, var))
     }
     if (fn == "function") {
-      inner <- formals_of(parts[[1L]], assigned)
-      walk(parts[[2L]], inner)
+      inner <- formals_of(.subset2(parts, 1L), assigned)
+      walk(.subset2(parts, 2L), inner)
       return(assigned)
     }
     if (fn == "quote") {
@@ -805,7 +810,7 @@
     # The name after `$` or `@` is a field, and both sides of `::` and
     # `:::` name a package and an export: none of them is a variable.
     if (fn %in% c("$", "@") && length(parts) == 2L) {
-      walk(parts[[1L]], assigned)
+      walk(.subset2(parts, 1L), assigned)
       return(assigned)
     }
     if (fn %in% c("::", ":::")) {
@@ -820,19 +825,40 @@
     each(parts, assigned)
     assigned
   }
-  assigned <- formals_of(formals(f), character())
-  walk(body(f), assigned)
+  assigned <- formals_of(fl, character())
+  walk(expr, assigned)
   unique(acc$reads)
 }
 
-# Whether the code of `f` uses `...` or `..1` where no function of its own
-# declares `...`.
+.free_reads <- function(f) {
+  .expr_reads(body(f), fl = formals(f))
+}
+
+.formula_names <- function(x) {
+  .expr_reads(x)
+}
+
+# Whether the code of `f` (its defaults or its body) uses `...` or `..1`
+# where no function of its own declares `...`. Uses the same syntax
+# exclusions as .expr_reads() (`$`/`@`, `::`/`:::`, `quote()`, arg/formal names).
 .uses_free_dots <- function(f) {
   dots <- function(x) {
     name <- as.character(x)
     name == "..." || grepl("^[.][.][0-9]+$", name)
   }
   empty <- function(x) is.symbol(x) && !nzchar(as.character(x))
+  walk_formals <- function(fl, declared) {
+    if (is.null(fl)) {
+      return(FALSE)
+    }
+    raw_fl <- as.list.default(.raw_container(fl))
+    for (i in seq_along(raw_fl)) {
+      if (!empty(.subset2(raw_fl, i)) && walk(.subset2(raw_fl, i), declared)) {
+        return(TRUE)
+      }
+    }
+    FALSE
+  }
   walk <- function(x, declared) {
     if (is.symbol(x)) {
       return(!declared && dots(x))
@@ -840,19 +866,35 @@
     if (!is.call(x) && !is.pairlist(x)) {
       return(FALSE)
     }
-    if (is.call(x) && identical(x[[1L]], as.name("function"))) {
-      # A nested function declares its own dots; walk only its body.
-      return(walk(x[[3L]], declared || "..." %in% names(x[[2L]])))
+    raw <- as.list.default(.raw_container(x))
+    if (is.call(x)) {
+      head <- .subset2(raw, 1L)
+      fn <- if (is.symbol(head)) as.character(head) else ""
+      parts <- raw[-1L]
+      if (fn == "quote" || fn %in% c("::", ":::")) {
+        return(FALSE)
+      }
+      if (fn %in% c("$", "@") && length(parts) == 2L) {
+        return(!empty(.subset2(parts, 1L)) && walk(.subset2(parts, 1L), declared))
+      }
+      if (fn == "function" && length(parts) >= 2L) {
+        fl <- .subset2(parts, 1L)
+        fl_names <- if (!is.null(fl)) names(as.list.default(.raw_container(fl)))
+        inner_declared <- declared || ("..." %in% fl_names)
+        return(walk_formals(fl, inner_declared) || walk(.subset2(parts, 2L), inner_declared))
+      }
     }
-    parts <- as.list(x)
-    for (i in seq_along(parts)) {
-      if (!empty(parts[[i]]) && walk(parts[[i]], declared)) {
+    for (i in seq_along(raw)) {
+      if (!empty(.subset2(raw, i)) && walk(.subset2(raw, i), declared)) {
         return(TRUE)
       }
     }
     FALSE
   }
-  walk(body(f), "..." %in% names(formals(f)))
+  fl <- formals(f)
+  fl_names <- if (!is.null(fl)) names(as.list.default(.raw_container(fl)))
+  declared <- "..." %in% fl_names
+  walk_formals(fl, declared) || walk(body(f), declared)
 }
 
 .fn_shape <- function(f) {

@@ -603,3 +603,56 @@ test_that("active or lazy quote/:: bindings are never evaluated when checking qu
   expect_error(plan_study(one_method(fit_lazy), 1), "not forced")
   expect_false(forced)
 })
+
+# S45 --------------------------------------------------------------------------------
+
+test_that("formula capture ignores field names after $/@, ::/:::, and quote()", {
+  e <- new.env(parent = baseenv())
+  e$x <- list(a = 2L)
+  e$a <- new("externalptr")
+  e$stats <- new("externalptr")
+  e$median <- new("externalptr")
+  e$q <- new("externalptr")
+
+  f1 <- stats::as.formula("~ x$a", env = e)
+  cap1 <- bayesim:::.capture(f1, "f1", "f1")
+  expect_identical(eval(f1[[2L]], envir = environment(cap1$value)), 2L)
+
+  f2 <- stats::as.formula("~ stats::median(x$a)", env = e)
+  cap2 <- bayesim:::.capture(f2, "f2", "f2")
+  expect_identical(eval(f2[[2L]], envir = environment(cap2$value)), 2L)
+
+  f3 <- stats::as.formula("~ I(quote(q))", env = e)
+  cap3 <- bayesim:::.capture(f3, "f3", "f3")
+  expect_identical(environment(cap3$value)$q, NULL)
+})
+
+test_that("enclosing dots detection respects syntax exclusions and inspects closure defaults", {
+  # Field name `...` after `$` is not a reference to enclosing dots.
+  make_field <- function(...) function(data, context) list("..." = 1L)$`...`
+  cap <- bayesim:::.capture_function(make_field(1L), "f")
+  expect_identical(cap$fn(NULL, NULL), 1L)
+
+  # Quoted `...` is not a reference to enclosing dots.
+  make_quoted <- function(...) function(data, context) quote(...)
+  cap_q <- bayesim:::.capture_function(make_quoted(1L), "f")
+  expect_identical(cap_q$fn(NULL, NULL), quote(...))
+
+  # Default argument referencing enclosing `..1` MUST be refused.
+  make_default <- function(...) function(x = ..1) x
+  expect_error(
+    bayesim:::.capture_function(make_default(1L), "f"),
+    "enclosing function"
+  )
+
+  # Nested function default referencing enclosing `..1` MUST be refused.
+  make_nested <- function(...) function() { g <- function(x = ..1) x; g() }
+  expect_error(
+    bayesim:::.capture_function(make_nested(1L), "f"),
+    "enclosing function"
+  )
+
+  # Own `...` in formals shadows enclosing `...`, including in defaults.
+  make_own <- function(...) function(x = ..1, ...) x
+  expect_type(bayesim:::.capture_function(make_own(1L), "f")$id, "character")
+})
