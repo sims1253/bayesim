@@ -819,3 +819,394 @@ test_that("canonicalize_s7 handles attributes, expressions, functions, and envir
   expect_true(identical(cyc_can$self, cyc_can))
   expect_s3_class(cyc_can$fitter, "bayesim_s7_state")
 })
+
+test_that("canonicalize_s7 preserves active bindings without invoking them (S7)", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  active_calls <- 0L
+  make_active_sibling_gen <- function(k) {
+    force(k)
+    box <- new.env(parent = emptyenv())
+    box$fitter <- LinearRegressionFitter(n_draws = 10L)
+    makeActiveBinding(
+      "value",
+      function() {
+        active_calls <<- active_calls + 1L
+        k
+      },
+      box
+    )
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + box$value),
+        response = "y"
+      )
+    }
+  }
+
+  fp1 <- config_fingerprint(make_config(make_active_sibling_gen(1L)))
+  fp2 <- config_fingerprint(make_config(make_active_sibling_gen(2L)))
+  expect_identical(active_calls, 0L)
+  expect_false(identical(fp1, fp2))
+
+  # Active binding whose function itself captures an S7 object
+  make_active_s7_gen <- function(n_draws) {
+    box <- new.env(parent = emptyenv())
+    f <- LinearRegressionFitter(n_draws = n_draws)
+    makeActiveBinding(
+      "value",
+      function() {
+        active_calls <<- active_calls + 1L
+        f@n_draws
+      },
+      box
+    )
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + box$value),
+        response = "y"
+      )
+    }
+  }
+
+  fp_s7_1 <- config_fingerprint(make_config(make_active_s7_gen(10L)))
+  fp_s7_2 <- config_fingerprint(make_config(make_active_s7_gen(25L)))
+  expect_identical(active_calls, 0L)
+  expect_false(identical(fp_s7_1, fp_s7_2))
+})
+
+test_that("canonicalize_s7 does not force delayedAssign promises (S8)", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  # 1. Environment with no S7 objects: returned untouched, promise unforced
+  cnt_plain <- new.env(parent = emptyenv())
+  cnt_plain$n <- 0L
+  plain_box <- new.env(parent = emptyenv())
+  plain_box$x <- 1L
+  delayedAssign(
+    "lazy_val",
+    {
+      cnt_plain$n <- cnt_plain$n + 1L
+      42L
+    },
+    assign.env = plain_box
+  )
+  expect_identical(bayesim:::canonicalize_s7(plain_box), plain_box)
+  expect_identical(cnt_plain$n, 0L)
+
+  plain_gen <- local({
+    box <- plain_box
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + box$x),
+        response = "y"
+      )
+    }
+  })
+  expect_type(config_fingerprint(make_config(plain_gen)), "character")
+  expect_identical(cnt_plain$n, 0L)
+
+  # 2. Environment with both a delayedAssign promise and an S7 object
+  cnt_s7 <- new.env(parent = emptyenv())
+  cnt_s7$n <- 0L
+  make_lazy_s7_gen <- function(n_draws) {
+    box <- new.env(parent = emptyenv())
+    box$fitter <- LinearRegressionFitter(n_draws = n_draws)
+    delayedAssign(
+      "lazy_val",
+      {
+        cnt_s7$n <- cnt_s7$n + 1L
+        99L
+      },
+      assign.env = box
+    )
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(
+          y = stats::rnorm(data_spec$n) + box$fitter@n_draws * 0
+        ),
+        response = "y"
+      )
+    }
+  }
+
+  fp1 <- config_fingerprint(make_config(make_lazy_s7_gen(10L)))
+  fp2 <- config_fingerprint(make_config(make_lazy_s7_gen(25L)))
+  expect_identical(cnt_s7$n, 0L)
+  expect_false(identical(fp1, fp2))
+})
+
+test_that("formals<- closures capturing S7 objects have distinct defaults_hash (S9)", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  make_formal_closure_gen <- function(n_draws) {
+    fn <- function(data_spec, task_ctx, helper = NULL) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + helper()),
+        response = "y"
+      )
+    }
+    formals(fn)$helper <- local({
+      f <- LinearRegressionFitter(n_draws = n_draws)
+      function() f@n_draws
+    })
+    fn
+  }
+
+  g1 <- make_formal_closure_gen(10L)
+  g2 <- make_formal_closure_gen(25L)
+  sig1 <- bayesim:::capture_function_signature(g1)
+  sig2 <- bayesim:::capture_function_signature(g2)
+  expect_false(identical(sig1$defaults_hash, sig2$defaults_hash))
+  expect_false(identical(
+    config_fingerprint(make_config(g1)),
+    config_fingerprint(make_config(g2))
+  ))
+
+  # Stripping srcref on embedded formal closures must not change defaults_hash
+  g1_nosrc <- g1
+  h <- formals(g1_nosrc)$helper
+  attr(h, "srcref") <- NULL
+  formals(g1_nosrc)$helper <- h
+  expect_identical(
+    bayesim:::capture_function_signature(g1)$defaults_hash,
+    bayesim:::capture_function_signature(g1_nosrc)$defaults_hash
+  )
+})
+
+test_that("canonicalize_s7 handles S7 class_environment property cycles and closure envs (S10, S11)", {
+  skip_if(
+    utils::packageVersion("S7") < "1.0.0",
+    "S7 class_environment subclasses require S7 >= 1.0.0"
+  )
+
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  EnvBox <- S7::new_class(
+    "EnvBox",
+    parent = S7::class_environment,
+    properties = list(
+      tag = S7::class_character,
+      link = S7::class_any
+    )
+  )
+
+  # S10: self-referential S7 environment property cycle
+  make_cycle_box <- function(tag) {
+    box <- EnvBox(new.env(parent = emptyenv()), tag = tag)
+    S7::prop(box, "link") <- box
+    box$k <- 1L
+    box
+  }
+
+  b1 <- make_cycle_box("alpha")
+  b2 <- make_cycle_box("beta")
+  c1 <- bayesim:::canonicalize_s7(b1)
+  expect_true(is.environment(c1))
+  expect_false(S7::S7_inherits(c1))
+  expect_true(identical(attr(c1, "bayesim_s7_state")$properties$link, c1))
+
+  make_box_gen <- function(box) {
+    force(box)
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n) + box$k),
+        response = "y"
+      )
+    }
+  }
+  expect_false(identical(
+    config_fingerprint(make_config(make_box_gen(b1))),
+    config_fingerprint(make_config(make_box_gen(b2)))
+  ))
+
+  # S11: closure whose environment(fn) is an S7 class_environment subclass
+  make_s7_env_fn <- function(tag, k) {
+    box <- EnvBox(new.env(parent = emptyenv()), tag = tag)
+    box$k <- k
+    fn <- function() k
+    environment(fn) <- box
+    fn
+  }
+
+  fn_a1 <- make_s7_env_fn("a", 1L)
+  fn_a2 <- make_s7_env_fn("a", 2L)
+  fn_b1 <- make_s7_env_fn("b", 1L)
+
+  fn_can <- bayesim:::canonicalize_s7(fn_a1)
+  expect_true(is.function(fn_can))
+  expect_true(is.environment(environment(fn_can)))
+
+  make_closure_gen <- function(helper) {
+    force(helper)
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(
+          y = stats::rnorm(data_spec$n) + do.call(helper, list())
+        ),
+        response = "y"
+      )
+    }
+  }
+  fp_a1 <- config_fingerprint(make_config(make_closure_gen(fn_a1)))
+  fp_a2 <- config_fingerprint(make_config(make_closure_gen(fn_a2)))
+  fp_b1 <- config_fingerprint(make_config(make_closure_gen(fn_b1)))
+  expect_false(identical(fp_a1, fp_a2))
+  expect_false(identical(fp_a1, fp_b1))
+})
+
+test_that("canonicalize_s7 handles classed pairlists without S3 length() dispatch (S12)", {
+  make_config <- function(generator) {
+    simulation_config(
+      data_grid = data.frame(n = 20L),
+      fit_grid = data.frame(model = "lm"),
+      data_generator = generator,
+      fitter = LinearRegressionFitter(n_draws = 10L),
+      metrics = list(),
+      n_replicates = 1L,
+      seed = 42L
+    )
+  }
+
+  cls <- "bayesim_test_throwing_pairlist"
+  registerS3method(
+    "length",
+    cls,
+    function(x) stop("S3 length() must not be dispatched"),
+    envir = asNamespace("base")
+  )
+
+  make_pl_gen <- function(n_draws) {
+    pl <- structure(
+      pairlist(fitter = LinearRegressionFitter(n_draws = n_draws)),
+      class = cls
+    )
+    function(data_spec, task_ctx) {
+      list(
+        train = data.frame(y = stats::rnorm(data_spec$n)),
+        response = "y",
+        pl = pl
+      )
+    }
+  }
+
+  pl_can <- bayesim:::canonicalize_s7(structure(
+    pairlist(fitter = LinearRegressionFitter(n_draws = 10L)),
+    class = cls
+  ))
+  expect_true(is.pairlist(pl_can))
+  expect_s3_class(.subset2(unclass(pl_can), 1L), "bayesim_s7_state")
+
+  expect_false(identical(
+    config_fingerprint(make_config(make_pl_gen(10L))),
+    config_fingerprint(make_config(make_pl_gen(25L)))
+  ))
+})
+
+test_that("nested S7 objects in fitter and metric properties serialize cleanly to JSON (S13)", {
+  NestedOpt <- S7::new_class(
+    "NestedOpt",
+    properties = list(
+      alpha = S7::new_property(S7::class_double, default = 0.5)
+    )
+  )
+
+  NestedFitter <- S7::new_class(
+    "NestedFitter",
+    parent = LinearRegressionFitter,
+    properties = list(
+      extra = S7::class_any
+    )
+  )
+
+  NestedMetric <- S7::new_class(
+    "NestedMetric",
+    parent = Metric,
+    properties = list(
+      name = S7::new_property(S7::class_character, default = "nested_metric"),
+      extra = S7::class_any
+    )
+  )
+
+  gen <- function(data_spec, task_ctx) {
+    list(train = data.frame(y = stats::rnorm(data_spec$n)), response = "y")
+  }
+
+  cfg1 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = NestedFitter(n_draws = 10L, extra = NestedOpt(alpha = 0.5)),
+    metrics = list(NestedMetric(extra = NestedOpt(alpha = 0.1))),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  cfg2 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = NestedFitter(n_draws = 10L, extra = NestedOpt(alpha = 0.9)),
+    metrics = list(NestedMetric(extra = NestedOpt(alpha = 0.1))),
+    n_replicates = 1L,
+    seed = 42L
+  )
+  cfg3 <- simulation_config(
+    data_grid = data.frame(n = 20L),
+    fit_grid = data.frame(model = "lm"),
+    data_generator = gen,
+    fitter = NestedFitter(n_draws = 10L, extra = NestedOpt(alpha = 0.5)),
+    metrics = list(NestedMetric(extra = NestedOpt(alpha = 0.2))),
+    n_replicates = 1L,
+    seed = 42L
+  )
+
+  spec1 <- bayesim:::as_config_spec(cfg1)
+  expect_no_error(jsonlite::toJSON(
+    spec1,
+    auto_unbox = TRUE,
+    digits = NA,
+    null = "null"
+  ))
+  expect_false(identical(config_fingerprint(cfg1), config_fingerprint(cfg2)))
+  expect_false(identical(config_fingerprint(cfg1), config_fingerprint(cfg3)))
+})
