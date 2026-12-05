@@ -561,3 +561,45 @@ test_that("capture handles cyclic environment attributes without stack overflow"
   expect_identical(cap$value$v, 1L)
   expect_type(cap$id, "character")
 })
+
+# S44 --------------------------------------------------------------------------------
+
+test_that("inspecting a quote() promise does not expand tidy-eval operators", {
+  fired <- FALSE
+  boom <- function() {
+    fired <<- TRUE
+    stop("boom")
+  }
+  make <- function(k) function(data, context) list(k = k)
+  fit <- make(quote(!!boom()))
+  cap <- bayesim:::.capture_function(fit, "fit")
+  expect_false(fired)
+  expected <- quote(!!boom())
+  expect_identical(cap$fn(NULL, NULL)$k, expected)
+})
+
+test_that("active or lazy quote/:: bindings are never evaluated when checking quote() promises", {
+  make <- function(k) function(data, context) list(k = k)
+  calls <- 0L
+  fit <- local({
+    makeActiveBinding("quote", function() {
+      calls <<- calls + 1L
+      if (calls == 1L) base::quote else function(x) 999L
+    }, environment())
+    make(quote(1L))
+  })
+  expect_error(plan_study(one_method(fit), 1), "not forced")
+  expect_identical(calls, 0L)
+
+  # Lazy promise binding for quote must not be forced either.
+  forced <- FALSE
+  fit_lazy <- local({
+    delayedAssign("quote", {
+      forced <<- TRUE
+      base::quote
+    })
+    make(quote(1L))
+  })
+  expect_error(plan_study(one_method(fit_lazy), 1), "not forced")
+  expect_false(forced)
+})

@@ -646,9 +646,12 @@
 
 # Whether the code of the unforced promise `name` in `env` is a call of
 # base::quote(): `quote(<x>)` or `base::quote(<x>)`, with `quote` or `::`
-# resolving to base's function in the promise's own environment. A local
-# function of that name may read anything.
+# resolving statically to base's function in the promise's own environment.
+# Active and lazy bindings are never evaluated.
 .is_base_quote <- function(code, name, env) {
+  if (length(code) != 2L) {
+    return(FALSE)
+  }
   head <- code[[1L]]
   qualified <- is.call(head) && length(head) == 3L &&
     identical(head[[1L]], quote(`::`)) &&
@@ -656,12 +659,32 @@
   if (!identical(head, quote(quote)) && !qualified) {
     return(FALSE)
   }
-  # enquo() in the promise's frame returns the promise's environment
-  # without forcing it.
-  quo <- rlang::eval_bare(as.call(list(rlang::enquo, as.name(name))), env)
+  # enquo0() in the promise's frame returns the promise's environment
+  # without forcing it and without tidy-eval injection (!! / !!!).
+  quo <- rlang::eval_bare(as.call(list(rlang::enquo0, as.name(name))), env)
   penv <- rlang::quo_get_env(quo)
   fn <- if (qualified) "::" else "quote"
-  identical(get0(fn, envir = penv, mode = "function"), get(fn, envir = baseenv()))
+  .resolves_statically_to_base(fn, penv)
+}
+
+# Walk `env` to check whether function lookup for `fn` resolves to base's
+# function without evaluating active bindings or forcing lazy promises.
+.resolves_statically_to_base <- function(fn, env) {
+  target <- get(fn, envir = baseenv(), inherits = FALSE)
+  home <- env
+  while (!identical(home, emptyenv())) {
+    if (exists(fn, envir = home, inherits = FALSE)) {
+      if (bindingIsActive(fn, home) || rlang::env_binding_are_lazy(home, fn)) {
+        return(FALSE)
+      }
+      val <- get(fn, envir = home, inherits = FALSE)
+      if (is.function(val)) {
+        return(identical(val, target))
+      }
+    }
+    home <- parent.env(home)
+  }
+  FALSE
 }
 
 .capture_check_size <- function(value, state, name) {
