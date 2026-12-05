@@ -261,11 +261,18 @@
 
 .capture_closure <- function(f, state, path) {
   env <- environment(f)
-  if (.is_shared_env(env)) {
-    # A package function travels as a namespace reference, with any custom
-    # attributes captured into both transport and identity.
-    attrs <- .capture_attributes(f, state, path)
-    return(.cap(attrs$value, list(.stable_package_function(f, env), attrs$stable)))
+  shared_env <- .is_shared_env(env)
+  if (shared_env) {
+    pkg_name <- .namespace_name(f, env)
+    if (!is.null(pkg_name)) {
+      # A genuine package/namespace function travels as a namespace reference.
+      attrs <- .capture_attributes(f, state, path)
+      pkg <- .env_package(env)
+      return(.cap(
+        attrs$value,
+        list(list("package", pkg, .package_version(pkg), pkg_name), attrs$stable)
+      ))
+    }
   }
   for (i in seq_along(state$closures)) {
     if (identical(state$closures[[i]]$original, f)) {
@@ -278,8 +285,15 @@
     }
   }
   copy <- utils::removeSource(f)
-  crate <- .capture_crate(env, state)
-  environment(copy) <- crate$copy
+  if (shared_env) {
+    target_env <- env
+    env_stable <- .stable_shared_env(env)
+  } else {
+    crate <- .capture_crate(env, state)
+    target_env <- crate$copy
+    env_stable <- list("env", crate$slot)
+    environment(copy) <- target_env
+  }
   slot <- length(state$closures) + 1L
   state$closures[[slot]] <- list(
     original = f,
@@ -287,15 +301,17 @@
     placeholder = new.env(parent = emptyenv()),
     done = FALSE
   )
-  if (.uses_free_dots(f) && !is.null(.find_binding("...", env))) {
-    .capture_refuse(
-      state, .capture_path(path, "..."),
-      "It is the `...` of an enclosing function, whose parts are promises.",
-      "Collect them with {.code list(...)} in the enclosing function and capture the list."
-    )
-  }
-  for (name in .closure_names(f)) {
-    .capture_name(name, env, state, path)
+  if (!shared_env) {
+    if (.uses_free_dots(f) && !is.null(.find_binding("...", env))) {
+      .capture_refuse(
+        state, .capture_path(path, "..."),
+        "It is the `...` of an enclosing function, whose parts are promises.",
+        "Collect them with {.code list(...)} in the enclosing function and capture the list."
+      )
+    }
+    for (name in .closure_names(f)) {
+      .capture_name(name, env, state, path)
+    }
   }
   orig_attrs <- attributes(copy)
   orig_s4 <- isS4(copy)
@@ -305,11 +321,11 @@
   bd_cap <- .capture_value(bd, state, paste0("body(", if (nzchar(path)) path else "value", ")"))
   rebuilt <- FALSE
   if (!.same_object(fl_cap$value, fl)) {
-    formals(copy, envir = crate$copy) <- fl_cap$value
+    formals(copy, envir = target_env) <- fl_cap$value
     rebuilt <- TRUE
   }
   if (!.same_object(bd_cap$value, bd)) {
-    body(copy, envir = crate$copy) <- bd_cap$value
+    body(copy, envir = target_env) <- bd_cap$value
     rebuilt <- TRUE
   }
   if (rebuilt) {
@@ -326,7 +342,7 @@
   .cap(copy, list(
     "closure",
     list(formals = fl_cap$stable, body = bd_cap$stable),
-    list("env", crate$slot),
+    env_stable,
     lapply(stats::setNames(nm = pkgs), .package_version),
     attrs$stable
   ))

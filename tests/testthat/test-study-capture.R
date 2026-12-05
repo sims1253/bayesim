@@ -698,3 +698,26 @@ test_that("qualified base::quote(..1) in a default argument is not treated as an
   cap <- bayesim:::.capture_function(make_q(1L), "f")
   expect_identical(cap$fn(), quote(..1))
 })
+
+# S53 --------------------------------------------------------------------------------
+
+test_that("custom closure with shared namespace environment still captures literal defaults", {
+  e <- new.env(parent = baseenv())
+  e$v <- 1L
+  f_env <- function(x = NULL) x
+  formals(f_env)$x <- e
+  environment(f_env) <- asNamespace("stats")
+
+  cap <- bayesim:::.capture_function(f_env, "f_env")
+  expect_identical(environment(cap$fn), asNamespace("stats"))
+  expect_false(identical(formals(cap$fn)$x, e))
+  expect_identical(cap$fn()$v, 1L)
+  e$v <- 2L
+  expect_identical(cap$fn()$v, 1L)
+  expect_false(identical(identity_of(f_env), cap$id))
+
+  f_ptr <- function(x = NULL) x
+  formals(f_ptr)$x <- new("externalptr")
+  environment(f_ptr) <- asNamespace("stats")
+  expect_error(bayesim:::.capture_function(f_ptr, "f_ptr"), "external pointer")
+})
