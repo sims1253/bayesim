@@ -679,3 +679,22 @@ test_that("attached search-path active bindings are refused without evaluating t
   )
   expect_identical(reads, 0L)
 })
+
+# S52 --------------------------------------------------------------------------------
+
+test_that("formula capture preserves locally shadowed $ operator", {
+  e <- new.env(parent = baseenv())
+  e$x <- list(y = 1L)
+  e$`$` <- function(a, b) 9L
+  fml <- stats::as.formula("~ I(x$y)", env = e)
+  expect_identical(unclass(stats::model.frame(fml)[[1L]]), 9L)
+
+  cap <- bayesim:::.capture(fml, "fml", "fml")
+  expect_identical(unclass(stats::model.frame(cap$value)[[1L]]), 9L)
+})
+
+test_that("qualified base::quote(..1) in a default argument is not treated as an enclosing dots read", {
+  make_q <- function(...) function(x = base::quote(..1)) x
+  cap <- bayesim:::.capture_function(make_q(1L), "f")
+  expect_identical(cap$fn(), quote(..1))
+})

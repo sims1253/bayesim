@@ -544,7 +544,7 @@
   if (.is_shared_env(env)) {
     return(.cap(env, .stable_shared_env(env)))
   }
-  for (name in .radix_sort(unique(.formula_names(x)))) {
+  for (name in .radix_sort(unique(.formula_names(x, env = env)))) {
     .capture_name(name, env, state, path)
   }
   crate <- .capture_crate(env, state)
@@ -724,17 +724,31 @@
   .radix_sort(unique(names))
 }
 
+.is_qualified_base_quote <- function(head) {
+  if (!is.call(head)) {
+    return(FALSE)
+  }
+  h <- as.list.default(.raw_container(head))
+  length(h) == 3L &&
+    identical(.subset2(h, 1L), quote(`::`)) &&
+    identical(.subset2(h, 2L), quote(base)) &&
+    identical(.subset2(h, 3L), quote(quote))
+}
+
 # Every name that an expression (a formula or a closure's formals/body) can
 # read before it has surely assigned it. An assignment counts only where it
 # surely runs before what follows: in a sequence, in both branches of an
 # `if`, or as a loop variable.
-.expr_reads <- function(expr, fl = NULL) {
+.expr_reads <- function(expr, fl = NULL, env = NULL) {
   acc <- new.env(parent = emptyenv())
   acc$reads <- character()
   read <- function(name, assigned) {
     if (nzchar(name) && !(name %in% assigned)) {
       acc$reads <- c(acc$reads, name)
     }
+  }
+  is_base_op <- function(op, assigned) {
+    !(op %in% assigned) && (is.null(env) || .resolves_statically_to_base(op, env))
   }
   empty <- function(x) is.symbol(x) && !nzchar(as.character(x))
   each <- function(parts, assigned) {
@@ -771,6 +785,7 @@
     fn <- if (is.symbol(head)) as.character(head) else ""
     parts <- raw[-1L]
     if (fn %in% c("<-", "=") && length(parts) == 2L) {
+      read(fn, assigned)
       assigned <- walk(.subset2(parts, 2L), assigned)
       target <- .subset2(parts, 1L)
       if (is.call(target)) {
@@ -781,43 +796,56 @@
       return(if (is.null(var)) assigned else union(assigned, var))
     }
     if (fn == "<<-" && length(parts) == 2L) {
+      read(fn, assigned)
       walk(.subset2(parts, 2L), assigned)
       walk(.subset2(parts, 1L), character())
       return(assigned)
     }
     if (fn %in% c("{", "(")) {
+      read(fn, assigned)
       for (i in seq_along(parts)) {
         if (!empty(.subset2(parts, i))) assigned <- walk(.subset2(parts, i), assigned)
       }
       return(assigned)
     }
     if (fn == "if") {
+      read(fn, assigned)
       assigned <- walk(.subset2(parts, 1L), assigned)
       yes <- walk(.subset2(parts, 2L), assigned)
       no <- if (length(parts) > 2L) walk(.subset2(parts, 3L), assigned) else assigned
       return(intersect(yes, no))
     }
     if (fn == "for") {
+      read(fn, assigned)
       var <- as.character(.subset2(parts, 1L))
       assigned <- walk(.subset2(parts, 2L), assigned)
       walk(.subset2(parts, 3L), union(assigned, var))
       return(union(assigned, var))
     }
     if (fn == "function") {
+      read(fn, assigned)
       inner <- formals_of(.subset2(parts, 1L), assigned)
       walk(.subset2(parts, 2L), inner)
       return(assigned)
     }
-    if (fn == "quote") {
+    if (fn == "quote" && is_base_op("quote", assigned)) {
+      read(fn, assigned)
+      return(assigned)
+    }
+    if (.is_qualified_base_quote(head) && is_base_op("::", assigned)) {
+      read("::", assigned)
       return(assigned)
     }
     # The name after `$` or `@` is a field, and both sides of `::` and
-    # `:::` name a package and an export: none of them is a variable.
-    if (fn %in% c("$", "@") && length(parts) == 2L) {
+    # `:::` name a package and an export: none of them is a variable when
+    # the operator resolves to base.
+    if (fn %in% c("$", "@") && length(parts) == 2L && is_base_op(fn, assigned)) {
+      read(fn, assigned)
       walk(.subset2(parts, 1L), assigned)
       return(assigned)
     }
-    if (fn %in% c("::", ":::")) {
+    if (fn %in% c("::", ":::") && is_base_op(fn, assigned)) {
+      read(fn, assigned)
       return(assigned)
     }
     if (!is.symbol(head)) {
@@ -835,17 +863,21 @@
 }
 
 .free_reads <- function(f) {
-  .expr_reads(body(f), fl = formals(f))
+  .expr_reads(body(f), fl = formals(f), env = environment(f))
 }
 
-.formula_names <- function(x) {
-  .expr_reads(x)
+.formula_names <- function(x, env = environment(x)) {
+  .expr_reads(x, env = env)
 }
 
 # Whether the code of `f` (its defaults or its body) uses `...` or `..1`
 # where no function of its own declares `...`. Uses the same syntax
 # exclusions as .expr_reads() (`$`/`@`, `::`/`:::`, `quote()`, arg/formal names).
 .uses_free_dots <- function(f) {
+  env <- environment(f)
+  is_base_op <- function(op) {
+    !is.environment(env) || .resolves_statically_to_base(op, env)
+  }
   dots <- function(x) {
     name <- as.character(x)
     name == "..." || grepl("^[.][.][0-9]+$", name)
@@ -875,10 +907,12 @@
       head <- .subset2(raw, 1L)
       fn <- if (is.symbol(head)) as.character(head) else ""
       parts <- raw[-1L]
-      if (fn == "quote" || fn %in% c("::", ":::")) {
+      if ((fn == "quote" && is_base_op("quote")) ||
+          (.is_qualified_base_quote(head) && is_base_op("::")) ||
+          (fn %in% c("::", ":::") && is_base_op(fn))) {
         return(FALSE)
       }
-      if (fn %in% c("$", "@") && length(parts) == 2L) {
+      if (fn %in% c("$", "@") && length(parts) == 2L && is_base_op(fn)) {
         return(!empty(.subset2(parts, 1L)) && walk(.subset2(parts, 1L), declared))
       }
       if (fn == "function" && length(parts) >= 2L) {
