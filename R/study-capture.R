@@ -289,7 +289,7 @@
     target_env <- env
     env_stable <- .stable_shared_env(env)
   } else {
-    crate <- .capture_crate(env, state)
+    crate <- .capture_crate(env, state, path)
     target_env <- crate$copy
     env_stable <- list("env", crate$slot)
     environment(copy) <- target_env
@@ -475,12 +475,29 @@
 # The copy of `env`. Copies are made once per environment, and registered
 # before they are filled, so that cycles end. The parent of a copy is the
 # copy of the parent, up to an environment that every R process has.
-.capture_crate <- function(env, state) {
+.capture_crate <- function(env, state, path = "") {
   addr <- rlang::obj_address(env)
   slot <- get0(addr, envir = state$env_slots, inherits = FALSE)
   if (!is.null(slot)) {
     key <- as.character(slot)
     return(list(copy = get(key, envir = state$env_copies, inherits = FALSE), slot = slot))
+  }
+  if (!identical(env, globalenv()) && !.is_shared_env(env)) {
+    env_name <- attr(env, "name", exact = TRUE)
+    if (is.character(env_name) && length(env_name) == 1L && startsWith(env_name, "package:")) {
+      .capture_refuse(
+        state, path,
+        "It is a private environment with a {.code \"package:*\"} {.code name} attribute, which R's serialiser substitutes with the attached package on a worker.",
+        "Remove the {.code name} attribute or capture its values in an ordinary environment or list."
+      )
+    }
+    if (exists(".__NAMESPACE__.", envir = env, inherits = FALSE)) {
+      .capture_refuse(
+        state, path,
+        "It is a private environment carrying {.code .__NAMESPACE__.}, which R's serialiser substitutes with a namespace on a worker.",
+        "Capture its values in an ordinary environment or list without {.code .__NAMESPACE__.}"
+      )
+    }
   }
   copy <- new.env(parent = emptyenv())
   slot <- state$n_envs + 1L
@@ -500,7 +517,8 @@
     parent.env(copy) <- parent
     parent_stable <- .stable_shared_env(parent)
   } else {
-    p <- .capture_crate(parent, state)
+    parent_path <- paste0("parent.env(", if (nzchar(path)) path else "value", ")")
+    p <- .capture_crate(parent, state, parent_path)
     parent.env(copy) <- p$copy
     parent_stable <- list("env", p$slot)
   }
@@ -536,11 +554,11 @@
     .capture_refuse(state, path, "It is the global environment, which a worker does not share.",
                     "Capture the values that the function needs instead.")
   }
-  entry <- .capture_crate(e, state)
+  entry <- .capture_crate(e, state, path)
   home <- e
   where <- path
   while (!.is_shared_env(home) && !identical(home, globalenv())) {
-    crate <- .capture_crate(home, state)
+    crate <- .capture_crate(home, state, where)
     key <- as.character(crate$slot)
     if (!isTRUE(get0(key, envir = state$env_whole, inherits = FALSE))) {
       assign(key, TRUE, envir = state$env_whole)
@@ -563,7 +581,7 @@
   for (name in .radix_sort(unique(.formula_names(x, env = env)))) {
     .capture_name(name, env, state, path)
   }
-  crate <- .capture_crate(env, state)
+  crate <- .capture_crate(env, state, path)
   .cap(crate$copy, list("env", crate$slot))
 }
 
@@ -598,7 +616,7 @@
   if (.is_base_env(home)) {
     return(invisible())
   }
-  entry <- .capture_crate(if (inside) home else last, state)
+  entry <- .capture_crate(if (inside) home else last, state, path)
   .capture_fill(entry, name, home, state, .capture_path(path, name))
 }
 

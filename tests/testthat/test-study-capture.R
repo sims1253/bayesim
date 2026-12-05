@@ -721,3 +721,32 @@ test_that("custom closure with shared namespace environment still captures liter
   environment(f_ptr) <- asNamespace("stats")
   expect_error(bayesim:::.capture_function(f_ptr, "f_ptr"), "external pointer")
 })
+
+# S54 --------------------------------------------------------------------------------
+
+test_that("private environments with package:* name attribute or .__NAMESPACE__. are refused", {
+  fake_pkg <- new.env(parent = baseenv())
+  attr(fake_pkg, "name") <- "package:stats"
+  fake_pkg$secret <- 42L
+  expect_error(
+    bayesim:::.capture(fake_pkg, "study", "fake_pkg"),
+    "fake_pkg.*package:"
+  )
+  expect_error(
+    bayesim:::.capture_function(returning(fake_pkg), "fit"),
+    "x.*package:"
+  )
+
+  fake_ns <- new.env(parent = baseenv())
+  fake_ns$.__NAMESPACE__. <- new.env(parent = emptyenv())
+  fake_ns$.__NAMESPACE__.$spec <- c(name = "stats", version = "1.0")
+  fake_ns$secret <- 42L
+  expect_error(
+    bayesim:::.capture(fake_ns, "study", "fake_ns"),
+    "fake_ns.*\\.__NAMESPACE__\\."
+  )
+  expect_error(
+    bayesim:::.capture_function(returning(fake_ns), "fit"),
+    "x.*\\.__NAMESPACE__\\."
+  )
+})
