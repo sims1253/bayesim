@@ -797,3 +797,22 @@ test_that("classed calls do not trigger S3 dispatch in quote() promise check or 
   expect_identical(as_list_hits, 0L)
   expect_identical(sub_hits, 0L)
 })
+
+# S56 --------------------------------------------------------------------------------
+
+test_that("closure recursion through enclosing environment attributes resolves to one finalized copy", {
+  e <- new.env(parent = baseenv())
+  tag <- new.env(parent = emptyenv())
+  tag$v <- 1L
+  f <- eval(quote(function() attr(environment(sys.function()), "f")), e)
+  attr(f, "tag") <- tag
+  attr(e, "f") <- f
+
+  cap <- bayesim:::.capture_function(f, "f")
+  back <- cap$fn()
+  expect_identical(rlang::obj_address(back), rlang::obj_address(cap$fn))
+  expect_false(identical(rlang::obj_address(attr(cap$fn, "tag")), rlang::obj_address(tag)))
+  attr(cap$fn, "tag")$v <- 2L
+  expect_identical(attr(back, "tag")$v, 2L)
+  expect_identical(tag$v, 1L)
+})

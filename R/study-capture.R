@@ -285,6 +285,13 @@
     }
   }
   copy <- utils::removeSource(f)
+  slot <- length(state$closures) + 1L
+  state$closures[[slot]] <- list(
+    original = f,
+    copy = copy,
+    placeholder = new.env(parent = emptyenv()),
+    done = FALSE
+  )
   if (shared_env) {
     target_env <- env
     env_stable <- .stable_shared_env(env)
@@ -294,13 +301,6 @@
     env_stable <- list("env", crate$slot)
     environment(copy) <- target_env
   }
-  slot <- length(state$closures) + 1L
-  state$closures[[slot]] <- list(
-    original = f,
-    copy = copy,
-    placeholder = new.env(parent = emptyenv()),
-    done = FALSE
-  )
   if (!shared_env) {
     if (.uses_free_dots(f) && !is.null(.find_binding("...", env))) {
       .capture_refuse(
