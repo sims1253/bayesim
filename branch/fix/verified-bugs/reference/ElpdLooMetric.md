@@ -42,7 +42,7 @@ elpd_loo_metric()
 #>  @ needs       : chr "loo"
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "mean"
-#>  @ schema      :List of 4
+#>  @ schema      : List of 4
 #>  .. $ elpd        :List of 3
 #>  ..  ..$ role       : chr "estimate"
 #>  ..  ..$ aggregation: chr "mean"

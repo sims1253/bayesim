@@ -64,7 +64,7 @@ rank_metric()
 #>  @ needs       : chr(0) 
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "none"
-#>  @ schema      :List of 4
+#>  @ schema      : List of 4
 #>  .. $ n_draws :List of 3
 #>  ..  ..$ role       : chr "count"
 #>  ..  ..$ aggregation: chr "none"
@@ -88,7 +88,7 @@ rank_metric(thin = FALSE)
 #>  @ needs       : chr(0) 
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "none"
-#>  @ schema      :List of 4
+#>  @ schema      : List of 4
 #>  .. $ n_draws :List of 3
 #>  ..  ..$ role       : chr "count"
 #>  ..  ..$ aggregation: chr "none"

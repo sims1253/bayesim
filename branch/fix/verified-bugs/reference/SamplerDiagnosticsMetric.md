@@ -46,7 +46,7 @@ sampler_diagnostics_metric()
 #>  @ needs       : chr(0) 
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "mean"
-#>  @ schema      :List of 5
+#>  @ schema      : List of 5
 #>  .. $ rhat_max     :List of 3
 #>  ..  ..$ role       : chr "diagnostic"
 #>  ..  ..$ aggregation: chr "mean"

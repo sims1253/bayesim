@@ -41,7 +41,7 @@ pos_prob_metric()
 #>  @ needs       : chr(0) 
 #>  @ required    : logi FALSE
 #>  @ summary_type: chr "mean"
-#>  @ schema      :List of 2
+#>  @ schema      : List of 2
 #>  .. $ mean    :List of 3
 #>  ..  ..$ role       : chr "estimate"
 #>  ..  ..$ aggregation: chr "mean"

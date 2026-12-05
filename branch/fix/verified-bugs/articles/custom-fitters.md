@@ -187,6 +187,9 @@ ContractMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = TRUE)
   )
 )
+#> Warning in S7::new_property(S7::class_character, default = c("predictions", : `default` should be a scalar, an empty vector, or a quoted call, not a <character>.
+#> * Did you mean `default = quote(c("predictions", "log_lik"))`?
+#> * This warning will become an error in a future release.
 
 S7::method(compute_metric, ContractMetric) <- function(
   metric, fit_result, data_bundle, context, task_ctx
@@ -259,10 +262,10 @@ head(result$summary)
 #> 3                          2.259547            2        1          500
 #> 4                          2.337851            2        1          500
 #>   ess_tail_min divergent timing_total rep_idx data_n_train data_n_test
-#> 1          500         0  0.012781143       1           50           8
-#> 2          500         0  0.008956909       2           50           8
-#> 3          500         0  0.001813173       3           50           8
-#> 4          500         0  0.001559734       4           50           8
+#> 1          500         0  0.011970282       1           50           8
+#> 2          500         0  0.011218071       2           50           8
+#> 3          500         0  0.002433777       3           50           8
+#> 4          500         0  0.005572319       4           50           8
 #>   data_slope fit_model
 #> 1          2    linear
 #> 2          2    linear
