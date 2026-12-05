@@ -57,7 +57,7 @@ references <- function() {
     representation(e = "environment"),
     where = environment()
   )
-  out$s4 = holder(e = payload())
+  out$s4 <- holder(e = payload())
   if (requireNamespace("R6", quietly = TRUE)) {
     out$r6 <- R6::R6Class("Counter", public = list(n = 0))$new()
   }

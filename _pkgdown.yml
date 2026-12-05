@@ -61,6 +61,27 @@ navbar:
 
 # Reference organization by function purpose
 reference:
+  - title: Study grammar
+    desc: >
+      Composable study specification, planning, execution, and summarization
+    contents:
+      - study
+      - study_method
+      - with_methods
+      - with_measure
+      - with_comparison
+      - with_retention
+      - plan_study
+      - run_study
+      - evaluate_replicate
+      - summarise_study
+      - assess_study
+      - compare_paired
+      - prior_draws
+      - conjugate_lm
+      - study-measures
+      - study-backends
+
   - title: Design and run studies
     desc: >
       Configure and execute simulation studies
