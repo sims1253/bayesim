@@ -977,3 +977,42 @@ test_that("capturing a package function strips source references from its body a
   s4_cap <- bayesim:::.capture_function(methods::show, "show")
   expect_true(isS4(s4_cap$fn))
 })
+
+test_that(".capture_check_size reports the total serialised size when no single binding exceeds the limit", {
+  withr::local_options(bayesim.capture_limit = 50000)
+
+  # Two bindings each under 50 KB whose combined closure exceeds 50 KB.
+  f <- local({
+    a <- numeric(4500)
+    b <- numeric(4000)
+    function() length(a) + length(b)
+  })
+  err <- expect_error(
+    bayesim:::.capture_function(f, "Method \"m\" (fit)"),
+    "Method \"m\" \\(fit\\) is [0-9,]+ bytes when serialised"
+  )
+  msg <- conditionMessage(err)
+  expect_match(msg, "largest captured binding: `a`")
+  total_reported <- as.numeric(gsub(
+    ",",
+    "",
+    sub(".*is ([0-9,]+) bytes when serialised.*", "\\1", msg)
+  ))
+  expect_gt(total_reported, 50000)
+
+  # A single binding over the limit still names that binding and its size.
+  g <- local({
+    big <- numeric(10000)
+    function() length(big)
+  })
+  expect_error(
+    bayesim:::.capture_function(g, "Method \"m\" (fit)"),
+    "Method \"m\" \\(fit\\) captures `big`, which is [0-9,]+ bytes when serialised"
+  )
+
+  # A named non-function value over the limit names the value.
+  expect_error(
+    bayesim:::.capture(numeric(10000), "Method \"m\"", "settings"),
+    "Method \"m\" captures `settings`, which is [0-9,]+ bytes when serialised"
+  )
+})

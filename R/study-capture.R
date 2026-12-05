@@ -839,12 +839,14 @@
 }
 
 .capture_check_size <- function(value, state, name) {
-  size <- length(serialize(value, NULL))
-  if (size <= .capture_limit()) {
+  total <- length(serialize(value, NULL))
+  limit <- .capture_limit()
+  if (total <= limit) {
     return(invisible())
   }
-  biggest <- name
   bnames <- ls(state$bindings, all.names = TRUE, sorted = FALSE)
+  biggest <- name
+  max_size <- 0
   if (length(bnames)) {
     sizes <- vapply(
       bnames,
@@ -856,14 +858,24 @@
       },
       numeric(1)
     )
-    biggest <- bnames[[which.max(sizes)]]
-    size <- max(sizes)
+    i <- which.max(sizes)
+    biggest <- bnames[[i]]
+    max_size <- sizes[[i]]
   }
   label <- state$label
+  headline <- if (length(bnames) && max_size > limit) {
+    "{label} captures {.var {biggest}}, which is {prettyNum(max_size, big.mark = ',')} bytes when serialised."
+  } else if (length(bnames)) {
+    "{label} is {prettyNum(total, big.mark = ',')} bytes when serialised (largest captured binding: {.var {biggest}}, {prettyNum(max_size, big.mark = ',')} bytes)."
+  } else if (nzchar(name)) {
+    "{label} captures {.var {name}}, which is {prettyNum(total, big.mark = ',')} bytes when serialised."
+  } else {
+    "{label} is {prettyNum(total, big.mark = ',')} bytes when serialised."
+  }
   cli::cli_abort(
     c(
-      "{label} captures {.var {biggest}}, which is {prettyNum(size, big.mark = ',')} bytes when serialised.",
-      i = "Each job sends captured values to its worker. The limit is {prettyNum(.capture_limit(), big.mark = ',')} bytes.",
+      headline,
+      i = "Each job sends captured values to its worker. The limit is {prettyNum(limit, big.mark = ',')} bytes.",
       i = "Read large inputs inside the function, or raise {.code options(bayesim.capture_limit = )}."
     ),
     call = NULL
