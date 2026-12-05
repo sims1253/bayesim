@@ -35,6 +35,15 @@
 # environment as a value, an external pointer, a weak reference, a
 # connection, and a form larger than `getOption("bayesim.capture_limit")`.
 #
+# Known limit: capture copies the global environment only as far as the
+# captured code names it. A lookup by a name built at run time (get(),
+# exists(), mget() or eval() with a string) that reaches the global
+# environment, directly or through the parent of a captured environment,
+# finds only those names on a worker. A top-level new.env() and an R6
+# object whose class was defined at top level have the global environment
+# as an ancestor; they are captured, not refused, and this limit applies to
+# them.
+#
 # The names that a closure reads are its free variables, as codetools finds
 # them, and every name that its code can read before it assigns it. A
 # replacement such as `x$a <- 1` reads `x` from the enclosing environment
