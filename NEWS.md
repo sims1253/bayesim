@@ -58,12 +58,26 @@ Post-review hardening of the 2.0.0 engine, metrics, and analysis layer.
 * Runs that write results no longer fail under S7 1.0.0 with "No method
   asJSON S3 class: S7_class_ref": S7's own bookkeeping attributes and its
   marker for a property set to `NULL` no longer enter the specs of fitters
-  and metrics. For fitters and metrics that were only constructed, not
-  modified afterwards, specs, config fingerprints and run manifests are the
-  same under S7 1.0.0 as under S7 0.2.2, so runs using them still resume
-  after upgrading S7. A data generator that captures an S7 object, such as
-  one from `forward_sim_generator()`, still gets a fingerprint that changes
-  with the S7 version.
+  and metrics, and declared properties are ordered by the class's declared
+  property order (followed by any extra stored attributes in their existing
+  stored order). Specs, config fingerprints, and run manifests are therefore
+  identical across S7 0.2.2 and S7 1.0.0 — including when a declared property
+  is cleared to `NULL` and restored — without changing specs for constructed
+  objects.
+* Data generator fingerprinting now canonicalizes S7 objects reached from a
+  generator — whether captured in its closure (including
+  `forward_sim_generator()`, whose `bayesim_fit_result` wall-clock `timing`
+  is normalized in the hash-only copy without mutating the live object) or
+  embedded directly in default arguments, attributes, expressions, captured
+  functions, or user environments (fixing an `<object>` collision in
+  `deparse()`) — through `s7_object_state()`, class name, and (for S7 classes
+  extending base types) underlying base payload. Fingerprints for generators
+  that capture or embed S7 objects are now S7-version-independent; their
+  fingerprints change relative to earlier versions, while generators without
+  S7 objects keep their existing fingerprints.
+* Eliminated S7 1.0.0 non-scalar property-default warnings by quoting
+  list and multi-element character defaults in `S7::new_property()`
+  (compatible with both S7 0.2.2 and S7 1.0.0).
 * The config fingerprint now includes the data generator's default
   arguments, by exact value and type, so generators that differ only in a
   default no longer share a fingerprint (#102). The fingerprint of every

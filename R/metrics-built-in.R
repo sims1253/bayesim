@@ -102,10 +102,10 @@ RmseMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         n_obs = list(role = "count", aggregation = "none", mcse = "none")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -174,9 +174,9 @@ BiasMetric <- S7::new_class(
     required = S7::new_property(S7::class_logical, default = FALSE),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         value = list(role = "estimate", aggregation = "mean", mcse = "sd")
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
@@ -248,14 +248,14 @@ CoverageMetric <- S7::new_class(
     ),
     schema = S7::new_property(
       S7::class_list,
-      default = list(
+      default = quote(list(
         mean = list(role = "estimate", aggregation = "mean", mcse = "sd"),
         by_param = list(
           role = "binary",
           aggregation = "proportion",
           mcse = "binomial"
         )
-      ),
+      )),
       validator = function(value) validate_metric_schema(value)
     )
   )
