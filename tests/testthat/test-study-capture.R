@@ -963,3 +963,17 @@ test_that("closure recursion through enclosing environment attributes resolves t
   expect_identical(attr(back, "tag")$v, 2L)
   expect_identical(tag$v, 1L)
 })
+
+test_that("capturing a package function strips source references from its body and formals", {
+  cap <- bayesim:::.capture_function(measure_coverage(0.9), "coverage")
+  dt <- get(".draws_truth", envir = environment(cap$fn), inherits = FALSE)
+  expect_identical(environment(dt), asNamespace("bayesim"))
+  expect_null(attr(dt, "srcref"))
+  expect_null(attr(body(dt), "srcref"))
+  expect_null(attr(body(dt), "srcfile"))
+  expect_null(attr(body(dt), "wholeSrcref"))
+  expect_lt(length(serialize(cap$fn, NULL)), 1e5)
+
+  s4_cap <- bayesim:::.capture_function(methods::show, "show")
+  expect_true(isS4(s4_cap$fn))
+})

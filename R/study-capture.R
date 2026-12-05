@@ -296,13 +296,25 @@
   list(value = x, stable = if (length(stable)) stable)
 }
 
+.strip_source <- function(f) {
+  orig_s4 <- isS4(f)
+  out <- utils::removeSource(f)
+  if (orig_s4) {
+    out <- asS4(out)
+  }
+  out
+}
+
 .capture_closure <- function(f, state, path) {
   env <- environment(f)
   shared_env <- .is_shared_env(env)
   if (shared_env) {
     pkg_name <- .namespace_name(f, env)
     if (!is.null(pkg_name)) {
-      # A genuine package/namespace function travels as a namespace reference.
+      # A genuine package/namespace function travels as a namespace reference;
+      # strip source references from its body/formals too so lazy-loaded
+      # srcfile environments are never serialised.
+      f <- .strip_source(f)
       attrs <- .capture_attributes(f, state, path)
       pkg <- .env_package(env)
       return(.cap(
@@ -324,7 +336,7 @@
       return(.cap(entry$placeholder, list("closure", "seen", i)))
     }
   }
-  copy <- utils::removeSource(f)
+  copy <- .strip_source(f)
   slot <- length(state$closures) + 1L
   state$closures[[slot]] <- list(
     original = f,
